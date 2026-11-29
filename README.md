@@ -76,14 +76,14 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 
 将生成的值写入 `backend/.env` 的 `API_KEY_ENCRYPTION_KEY`，并设置强随机 `SECRET_KEY`。
 
-2. 启动后端。
+2. 新开终端，从仓库根目录启动后端。
 
 ```bash
 cd backend
 uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-3. 启动前端。
+3. 再开一个终端，从仓库根目录启动前端。
 
 ```bash
 cd frontend
