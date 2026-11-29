@@ -113,5 +113,6 @@ cd backend
 uv run --extra test python -m pytest -q
 
 cd ../frontend
+npm ci
 npm run build
 ```
