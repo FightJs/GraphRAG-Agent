@@ -71,7 +71,7 @@ flowchart LR
 cp backend/.env.example backend/.env
 cd backend
 uv sync --extra test
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
 将生成的值写入 `backend/.env` 的 `API_KEY_ENCRYPTION_KEY`，并设置强随机 `SECRET_KEY`。
