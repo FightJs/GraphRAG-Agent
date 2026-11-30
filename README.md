@@ -29,6 +29,8 @@ GraphRAG Agent 是一个面向私有知识库的全栈图谱问答系统。它�
 - **Auto** 只是策略开关，最终实际生效模式会在问答结果里以 `retrieval_mode_used` 回传。
 - 旧模式名 `hybrid` / `semantic` 会自动映射到 `agentic`，兼容历史请求。
 
+更多向量检索的设计背景见[语义向量检索设计规范](docs/semantic-vector-retrieval-spec.md)。当前功能范围见[当前边界](#当前边界)。
+
 ## 安全架构
 
 系统要求每位用户独立配置并验证三类服务凭据后才开放业务能力：
