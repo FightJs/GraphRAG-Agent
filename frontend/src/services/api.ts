@@ -10,7 +10,7 @@ import type {
 } from '@/types'
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api'
-const http = axios.create({ baseURL: apiBaseUrl, timeout: 30_000 })
+const http = axios.create({ baseURL: apiBaseUrl, timeout: 30_000, withCredentials: true })
 
 http.interceptors.request.use((cfg) => {
   const token = useAuthStore.getState().token
@@ -26,7 +26,7 @@ http.interceptors.response.use(
       orig._retry = true
       try {
         // refresh_token is in httponly cookie, sent automatically
-        const { data } = await axios.post<{ data: { access_token: string } }>(`${apiBaseUrl}/v2/auth/refresh`)
+        const { data } = await axios.post<{ data: { access_token: string } }>(`${apiBaseUrl}/v2/auth/refresh`, undefined, { withCredentials: true })
         const token = data.data.access_token
         useAuthStore.getState().setToken(token)
         orig.headers.Authorization = `Bearer ${token}`
