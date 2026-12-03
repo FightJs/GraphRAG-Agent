@@ -93,7 +93,7 @@ npm run dev
 
 访问 Vite 输出的地址，注册账号后前往“设置 -> API Key”，依次选择 DeepSeek、MinerU、OpenRouter Embedding，粘贴密钥并点击“验证并保存”。三项均成功后系统自动开放。
 
-前后端分域部署时，在前端构建环境设置 `VITE_API_BASE_URL=https://your-api-domain/api`，并在后端设置 `CORS_ORIGINS=https://your-pages-domain`。
+前后端使用不同 origin 部署时，在前端构建环境设置 `VITE_API_BASE_URL=https://api.example.com/api`，并在后端设置 `CORS_ORIGINS=https://app.example.com`。API 客户端会携带刷新令牌 Cookie；由于 Cookie 使用 `SameSite=Strict`，前端与 API 应部署在同一 site 下（例如同一主域名的不同子域），且后端 CORS 需允许凭据。完全不同 site 的前端托管域名不能依赖当前 Cookie 刷新流程。
 
 ## 部署建议
 
