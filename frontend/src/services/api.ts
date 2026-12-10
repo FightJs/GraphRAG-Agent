@@ -41,7 +41,6 @@ http.interceptors.response.use(
 )
 
 // All backend responses are wrapped: { code, msg, data, trace_id }
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const d = <T>(r: { data: { data: T } }): T => r.data.data
 
 // ── Auth ──────────────────────────────────────────────────────

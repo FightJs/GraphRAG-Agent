@@ -471,20 +471,13 @@ export default function KGEditPage() {
 
     type NodeWithXY = d3.SimulationNodeDatum & { x: number; y: number }
     sim.on('tick', () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       link.selectAll('line')
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           .attr('x1', (d: any) => (d.source as NodeWithXY).x)
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           .attr('y1', (d: any) => (d.source as NodeWithXY).y)
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           .attr('x2', (d: any) => (d.target as NodeWithXY).x)
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           .attr('y2', (d: any) => (d.target as NodeWithXY).y)
       link.select('text')
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           .attr('x', (d: any) => ((d.source as NodeWithXY).x + (d.target as NodeWithXY).x) / 2)
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           .attr('y', (d: any) => ((d.source as NodeWithXY).y + (d.target as NodeWithXY).y) / 2 - 4)
       node.attr('transform', (d) => `translate(${(d as unknown as NodeWithXY).x},${(d as unknown as NodeWithXY).y})`)
     })
