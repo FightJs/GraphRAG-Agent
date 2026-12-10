@@ -203,7 +203,6 @@ export default function DocLibPage() {
                 <DocRow
                   key={doc.doc_id}
                   doc={doc}
-                  kbId={kbId!}
                   onIndex={() => indexMut.mutate(doc.doc_id)}
                   onDelete={() => deleteMut.mutate(doc.doc_id)}
                   onKG={() => navigate(`/kb/${kbId}/doc/${doc.doc_id}/kg`)}
@@ -219,7 +218,7 @@ export default function DocLibPage() {
   )
 }
 
-function DocRow({ doc, kbId, onIndex, onDelete, onKG, onQA, onDetail }: { doc: Document; kbId: string; onIndex: () => void; onDelete: () => void; onKG: () => void; onQA: () => void; onDetail: () => void }) {
+function DocRow({ doc, onIndex, onDelete, onKG, onQA, onDetail }: { doc: Document; onIndex: () => void; onDelete: () => void; onKG: () => void; onQA: () => void; onDetail: () => void }) {
   const [menu, setMenu] = useState(false)
   const fmt = doc.file_format.toUpperCase()
   const color = FMT_COLOR[fmt] ?? '#94A3B8'

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { History, ThumbsUp, ThumbsDown, ChevronDown, ChevronUp, Search, Zap } from 'lucide-react'
+import { History, ChevronDown, ChevronUp, Search, Zap } from 'lucide-react'
 import { qaApi } from '@/services/api'
 import type { QAHistory } from '@/types'
 import EmptyState from '@/components/ui/EmptyState'

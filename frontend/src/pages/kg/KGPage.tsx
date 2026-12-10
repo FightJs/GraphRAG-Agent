@@ -58,7 +58,7 @@ export default function KGPage() {
     graphRef.current = handle
     const t = needsFit ? window.setTimeout(() => handle.fit(), 600) : undefined
     return () => { if (t) window.clearTimeout(t); handle.stop() }
-  }, [visible, index, layoutMode, handleSelect])
+  }, [visible, index, layoutMode, selectedId, handleSelect])
   useEffect(() => { graphRef.current?.setSelectedId(selectedId) }, [selectedId])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -75,8 +75,8 @@ export default function KGPage() {
   }, [kg, search])
   const selectNode = (id: string) => { setRevealed(prev => new Set(prev).add(id)); setSelectedId(id); setSearch(''); setShowList(false) }
   const clearOverview = () => { setMode('overview'); setSelectedId(null); setExpanded(new Map()); setRevealed(new Set()); setNeighborExpanded(new Map()); setTypes(new Set()); setSearch(''); setShowList(false); positions.current.clear(); viewport.current = undefined }
-  const toggleType = (type: string) => setTypes(prev => { const next = new Set(prev); next.has(type) ? next.delete(type) : next.add(type); return next })
-  const togglePin = (id: string) => setPinned(prev => { const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id); return next })
+  const toggleType = (type: string) => setTypes(prev => { const next = new Set(prev); if (next.has(type)) next.delete(type); else next.add(type); return next })
+  const togglePin = (id: string) => setPinned(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })
   const relatedGroups = index?.groups.filter(g => g.source === selectedId) ?? []
   const relatedEdges = kg?.edges.filter(e => e.source === selectedId || e.target === selectedId) ?? []
   const graphTypes = kg ? Array.from(new Set(kg.nodes.map(n => n.type))) : []
