@@ -258,6 +258,33 @@ class TestDocuments:
         r2 = await client.delete(f"/api/v1/documents/{tmp_id}", headers=auth_headers)
         assert r2.status_code == 200
 
+    async def test_delete_document_cleans_chunk_artifacts(self, client, auth_headers, kb_id):
+        from pathlib import Path
+        from app.config import settings
+
+        r = await client.post(
+            "/api/v1/documents/upload",
+            files={"file": ("cleanup_artifacts.pdf", io.BytesIO(b"%PDF-1.4 cleanup"), "application/pdf")},
+            data={"kb_id": kb_id},
+            headers=auth_headers,
+        )
+        assert r.status_code == 201
+        tmp_id = r.json()["data"]["doc_id"]
+        chunks_dir = Path(settings.CHUNKS_DIR)
+        chunks_dir.mkdir(parents=True, exist_ok=True)
+        artifacts = [
+            chunks_dir / f"{tmp_id}.json",
+            chunks_dir / f"{tmp_id}.md",
+            chunks_dir / f"{tmp_id}.content_list.json",
+        ]
+        for path in artifacts:
+            path.write_text("[]", encoding="utf-8")
+
+        r2 = await client.delete(f"/api/v1/documents/{tmp_id}", headers=auth_headers)
+        assert r2.status_code == 200
+        for path in artifacts:
+            assert not path.exists()
+
 
 # ════════════════════════════════════════════════════════════════════
 # § 5  Index Pipeline
