@@ -128,6 +128,17 @@ class TestAuth:
         assert r.status_code == 409
         assert r.json()["detail"]["code"] == 4092
 
+    async def test_register_duplicate_email_case_insensitive(self, client):
+        await client.post("/api/v2/auth/register", json=TEST_USER)
+        variant = {
+            "username": "testuser01_upper",
+            "email": TEST_USER["email"].upper(),
+            "password": TEST_USER["password"],
+        }
+        r = await client.post("/api/v2/auth/register", json=variant)
+        assert r.status_code == 409
+        assert r.json()["detail"]["code"] == 4092
+
     async def test_register_weak_password(self, client):
         bad = {"username": "weakpwd", "email": "weak@test.com", "password": "short"}
         r = await client.post("/api/v2/auth/register", json=bad)
