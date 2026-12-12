@@ -40,6 +40,13 @@ async def kb_query(body: KBQARequest, user: User = Depends(get_current_user), db
     # non-stream: collect SSE and return plain JSON
     full = ""
     async for chunk in qa_service.kb_qa_stream(db, body.kb_id, body.doc_ids, body.question, user.user_id, mode):
+        if chunk.startswith("event: error"):
+            import json
+            data_line = [l for l in chunk.split("\n") if l.startswith("data:")]
+            if data_line:
+                err = json.loads(data_line[0][5:])
+                code = int(err.get("code", 4001))
+                raise HTTPException(404 if code == 4041 else 400, {"code": code, "msg": err.get("msg", "检索失败")})
         if chunk.startswith("event: done"):
             import json
             data_line = [l for l in chunk.split("\n") if l.startswith("data:")]
@@ -71,5 +78,6 @@ async def feedback(
         result = await qa_service.submit_feedback(db, query_id, user.user_id, body.rating, body.comment)
     except ValueError as e:
         code, msg = str(e).split(":", 1)
-        raise HTTPException(409, {"code": int(code), "msg": msg})
+        status = 404 if code == "4041" else 409
+        raise HTTPException(status, {"code": int(code), "msg": msg})
     return Resp.ok(result)
