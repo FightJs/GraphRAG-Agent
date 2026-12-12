@@ -48,7 +48,7 @@ async def refresh_token(response: Response, user: User = Depends(get_refresh_tok
 
 @router.post("/logout")
 async def logout(response: Response, user: User = Depends(get_current_user)):
-    response.delete_cookie("refresh_token")
+    response.delete_cookie("refresh_token", path="/api/v2/auth/refresh", httponly=True, samesite="strict")
     return Resp.ok(msg="已退出登录")
 
 @router.get("/me")
