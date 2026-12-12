@@ -82,12 +82,13 @@ async def dispatch_event(db: AsyncSession, owner_id: str, event: str, data: dict
 
 async def _send(url: str, payload: dict, secret: str | None, delivery_id: str):
     import httpx
+    body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     if secret:
-        sig = hmac.new(secret.encode(), json.dumps(payload).encode(), hashlib.sha256).hexdigest()
+        sig = hmac.new(secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
         headers["X-GraphRAG-Signature"] = f"sha256={sig}"
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            await client.post(url, json=payload, headers=headers)
+            await client.post(url, content=body_bytes, headers=headers)
     except Exception:
         pass  # 静默失败，生产环境应实现重试逻辑
