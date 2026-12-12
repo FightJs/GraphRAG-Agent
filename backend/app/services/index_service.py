@@ -436,8 +436,12 @@ async def _run_pipeline(doc_id: str, task_id: str, original_name: str, file_path
             node_count=node_count,
         )
 
-async def get_task(db: AsyncSession, task_id: str) -> IndexTask:
-    result = await db.execute(select(IndexTask).where(IndexTask.task_id == task_id))
+async def get_task(db: AsyncSession, task_id: str, owner_id: str) -> IndexTask:
+    result = await db.execute(
+        select(IndexTask)
+        .join(Document, IndexTask.doc_id == Document.doc_id)
+        .where(IndexTask.task_id == task_id, Document.owner_id == owner_id)
+    )
     task = result.scalar_one_or_none()
     if not task:
         raise ValueError("4042:任务不存在")

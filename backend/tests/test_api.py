@@ -331,6 +331,35 @@ class TestIndexPipeline:
         rc = await client.post("/api/v1/index/tasks/does-not-exist/cancel", headers=auth_headers)
         assert rc.status_code == 404
 
+    async def test_get_task_rejects_other_user(self, client, auth_headers, kb_id):
+        content = b"%PDF-1.4 isolated task"
+        r0 = await client.post(
+            "/api/v1/documents/upload",
+            files={"file": ("isolated_task.pdf", io.BytesIO(content), "application/pdf")},
+            data={"kb_id": kb_id},
+            headers=auth_headers,
+        )
+        tmp_id = r0.json()["data"]["doc_id"]
+        r = await client.post(f"/api/v1/documents/{tmp_id}/index", headers=auth_headers)
+        assert r.status_code == 202
+        task_id = r.json()["data"]["task_id"]
+
+        other = {"username": "other_idx_user", "email": "other_idx@graphrag.test", "password": "TestPass123"}
+        await client.post("/api/v2/auth/register", json=other)
+        login_r = await client.post("/api/v2/auth/login", json={"email": other["email"], "password": other["password"]})
+        other_token = login_r.json()["data"]["access_token"]
+        other_headers = {"Authorization": f"Bearer {other_token}"}
+        me = await client.get("/api/v2/auth/me", headers=other_headers)
+        async with AsyncSessionLocal() as db:
+            for provider in ("deepseek", "mineru", "embedding"):
+                await key_vault_service.store_verified_key(
+                    db, me.json()["data"]["user_id"], provider, f"test-{provider}-other"
+                )
+
+        res = await client.get(f"/api/v1/index/tasks/{task_id}", headers=other_headers)
+        assert res.status_code == 404
+        assert res.json()["detail"]["code"] == 4042
+
 
 # ════════════════════════════════════════════════════════════════════
 # § 6  Knowledge Graph
