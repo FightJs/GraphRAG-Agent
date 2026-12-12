@@ -342,7 +342,7 @@ def _mock_answer(question: str, kg: dict) -> str:
     return f"根据知识图谱对 **{name}** 的分析：\n\n- **核心技能**：{skill_str}\n- **工作经历**：{company['label'] if company else '详见文档'}\n- **教育背景**：{school['label'] if school else '详见文档'}\n\n如需了解更具体信息，请提出针对性问题。"
 
 async def qa_stream(db: AsyncSession, doc_id: str, question: str, user_id: str, retrieval_mode: str = "kg_only") -> AsyncGenerator[str, None]:
-    result = await db.execute(select(Document).where(Document.doc_id == doc_id))
+    result = await db.execute(select(Document).where(Document.doc_id == doc_id, Document.owner_id == user_id))
     doc = result.scalar_one_or_none()
     if not doc or doc.status != "indexed":
         yield f"event: error\ndata: {json.dumps({'code': 4043, 'msg': '文档未完成索引'}, ensure_ascii=False)}\n\n"
@@ -413,7 +413,7 @@ async def qa_stream(db: AsyncSession, doc_id: str, question: str, user_id: str, 
     yield f"event: done\ndata: {done_payload}\n\n"
 
 async def qa_sync(db: AsyncSession, doc_id: str, question: str, user_id: str, retrieval_mode: str = "kg_only") -> dict:
-    result = await db.execute(select(Document).where(Document.doc_id == doc_id))
+    result = await db.execute(select(Document).where(Document.doc_id == doc_id, Document.owner_id == user_id))
     doc = result.scalar_one_or_none()
     if not doc or doc.status != "indexed":
         raise ValueError("4043:文档未完成索引")
@@ -474,13 +474,25 @@ async def kb_qa_stream(db: AsyncSession, kb_id: str, doc_ids: list[str], questio
     docs_meta: list[tuple[str, str, dict]] = []
     total_nodes = 0
     for doc_id in doc_ids[:10]:
+        result_doc = await db.execute(
+            select(Document).where(
+                Document.doc_id == doc_id,
+                Document.owner_id == user_id,
+                Document.kb_id == kb_id,
+            )
+        )
+        doc = result_doc.scalar_one_or_none()
+        if not doc:
+            continue
         kp = _kg_path(doc_id)
         kg = json.loads(kp.read_text(encoding="utf-8")) if kp.exists() else {"nodes": [], "edges": []}
         total_nodes += len(kg.get("nodes") or [])
-        result_doc = await db.execute(select(Document).where(Document.doc_id == doc_id))
-        doc = result_doc.scalar_one_or_none()
-        title = doc.original_name if doc else doc_id
+        title = doc.original_name or doc_id
         docs_meta.append((doc_id, title, kg))
+
+    if not docs_meta:
+        yield f"event: error\ndata: {json.dumps({'code': 4041, 'msg': '未找到可访问的文档'}, ensure_ascii=False)}\n\n"
+        return
 
     mode_used = _normalize_mode(retrieval_mode, {"nodes": [{"id": i} for i in range(total_nodes)]})
 
@@ -578,6 +590,11 @@ async def get_history(db: AsyncSession, user_id: str, kb_id: str | None = None, 
 
 async def submit_feedback(db: AsyncSession, query_id: str, user_id: str, rating: str, comment: str | None = None) -> dict:
     from app.models.db_models import QAFeedback
+    record_res = await db.execute(
+        select(QARecord).where(QARecord.query_id == query_id, QARecord.user_id == user_id)
+    )
+    if not record_res.scalar_one_or_none():
+        raise ValueError("4041:问答记录不存在")
     existing = await db.execute(select(QAFeedback).where(QAFeedback.query_id == query_id))
     if existing.scalar_one_or_none():
         raise ValueError("4093:该问答已提交过反馈，不可重复")
