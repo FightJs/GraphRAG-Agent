@@ -35,7 +35,7 @@ async def batch_index(body: dict, user: User = Depends(get_current_user), db: As
 @router.get("/api/v1/index/tasks/{task_id}")
 async def get_task(task_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     try:
-        task = await index_service.get_task(db, task_id)
+        task = await index_service.get_task(db, task_id, user.user_id)
     except ValueError as e:
         raise HTTPException(404, {"code": 4042, "msg": str(e).split(":", 1)[-1]})
     return Resp.ok(_task_dict(task))
