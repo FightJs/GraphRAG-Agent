@@ -154,6 +154,14 @@ class TestAuth:
         r = await client.post("/api/v2/auth/logout", headers=auth_headers)
         assert r.status_code == 200
 
+    async def test_logout_clears_refresh_cookie_path(self, client, auth_headers):
+        r = await client.post("/api/v2/auth/logout", headers=auth_headers)
+        assert r.status_code == 200
+        set_cookie = r.headers.get("set-cookie", "")
+        assert "refresh_token=" in set_cookie
+        assert "Path=/api/v2/auth/refresh" in set_cookie
+        assert "SameSite=strict" in set_cookie
+
 
 # ════════════════════════════════════════════════════════════════════
 # § 3  Knowledge Base CRUD
