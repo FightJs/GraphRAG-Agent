@@ -64,8 +64,12 @@ async def delete_doc(db: AsyncSession, doc_id: str, owner_id: str) -> None:
     kg_file = Path(settings.KG_DIR) / f"{doc_id}.json"
     if kg_file.exists():
         kg_file.unlink()
-    chunks_file = Path(settings.CHUNKS_DIR) / f"{doc_id}.json"
-    if chunks_file.exists():
-        chunks_file.unlink()
+    for chunk_artifact in (
+        Path(settings.CHUNKS_DIR) / f"{doc_id}.json",
+        Path(settings.CHUNKS_DIR) / f"{doc_id}.md",
+        Path(settings.CHUNKS_DIR) / f"{doc_id}.content_list.json",
+    ):
+        if chunk_artifact.exists():
+            chunk_artifact.unlink()
     await db.delete(doc)
     await db.commit()
