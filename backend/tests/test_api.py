@@ -468,6 +468,50 @@ class TestQA:
         assert r.status_code == 400
         assert r.json()["detail"]["code"] == 4007
 
+    async def test_qa_cross_user_isolation(self, client, auth_headers, indexed_doc_id, kb_id):
+        own_qa = await client.post(
+            "/api/v1/qa/query",
+            json={"doc_id": indexed_doc_id, "question": "核心技能？", "stream": False},
+            headers=auth_headers,
+        )
+        assert own_qa.status_code == 200
+        query_id = own_qa.json()["data"]["query_id"]
+
+        other = {"username": "other_qa_user", "email": "other_qa@graphrag.test", "password": "TestPass123"}
+        await client.post("/api/v2/auth/register", json=other)
+        login_r = await client.post("/api/v2/auth/login", json={"email": other["email"], "password": other["password"]})
+        other_headers = {"Authorization": f"Bearer {login_r.json()['data']['access_token']}"}
+        me = await client.get("/api/v2/auth/me", headers=other_headers)
+        async with AsyncSessionLocal() as db:
+            for provider in ("deepseek", "mineru", "embedding"):
+                await key_vault_service.store_verified_key(
+                    db, me.json()["data"]["user_id"], provider, f"test-{provider}-qa-other"
+                )
+
+        r_doc = await client.post(
+            "/api/v1/qa/query",
+            json={"doc_id": indexed_doc_id, "question": "核心技能？", "stream": False},
+            headers=other_headers,
+        )
+        assert r_doc.status_code == 400
+        assert r_doc.json()["detail"]["code"] == 4043
+
+        r_kb = await client.post(
+            "/api/v2/qa/kb-query",
+            json={"kb_id": kb_id, "doc_ids": [indexed_doc_id], "question": "综合分析", "stream": False},
+            headers=other_headers,
+        )
+        assert r_kb.status_code == 404
+        assert r_kb.json()["detail"]["code"] == 4041
+
+        r_fb = await client.post(
+            f"/api/v2/qa/{query_id}/feedback",
+            json={"rating": "negative", "comment": "越权测试"},
+            headers=other_headers,
+        )
+        assert r_fb.status_code == 404
+        assert r_fb.json()["detail"]["code"] == 4041
+
 
 # ════════════════════════════════════════════════════════════════════
 # § 8  Webhooks
