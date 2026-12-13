@@ -66,8 +66,13 @@ async def list_deliveries(webhook_id: str, user: User = Depends(get_current_user
 
 def _delivery_dict(d) -> dict:
     return {
-        "delivery_id": d.delivery_id, "webhook_id": d.webhook_id, "event": d.event,
-        "status_code": getattr(d, "status_code", None),
+        "delivery_id": d.delivery_id,
+        "webhook_id": d.webhook_id,
+        "event": d.event,
+        "status": getattr(d, "status", None),
+        "response_code": getattr(d, "response_code", None),
+        "status_code": getattr(d, "response_code", None),
+        "retry_count": getattr(d, "retry_count", 0),
         "payload_json": getattr(d, "payload_json", None),
         "created_at": d.created_at.isoformat() + "Z",
     }
