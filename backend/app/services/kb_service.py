@@ -1,7 +1,9 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 from app.models.db_models import KnowledgeBase, Document
 from app.schemas.kb import KBCreate, KBUpdate
+from app.services import document_service
 import uuid
 from datetime import datetime
 
@@ -42,12 +44,21 @@ async def update_kb(db: AsyncSession, kb_id: str, owner_id: str, data: KBUpdate)
     return kb
 
 async def delete_kb(db: AsyncSession, kb_id: str, owner_id: str) -> int:
-    kb = await get_kb(db, kb_id, owner_id)
-    result = await db.execute(select(func.count()).select_from(Document).where(Document.kb_id == kb_id))
-    doc_count = result.scalar() or 0
-    await db.delete(kb)
-    await db.commit()
-    return doc_count
+    await get_kb(db, kb_id, owner_id)
+    result = await db.execute(select(Document).where(Document.kb_id == kb_id))
+    docs = list(result.scalars().all())
+    for doc in docs:
+        await document_service.delete_doc(db, doc.doc_id, doc.owner_id)
+    kb_result = await db.execute(
+        select(KnowledgeBase)
+        .options(selectinload(KnowledgeBase.documents))
+        .where(KnowledgeBase.kb_id == kb_id, KnowledgeBase.owner_id == owner_id)
+    )
+    kb = kb_result.scalar_one_or_none()
+    if kb is not None:
+        await db.delete(kb)
+        await db.commit()
+    return len(docs)
 
 async def get_kb_stats(db: AsyncSession, kb_id: str) -> dict:
     docs = await db.execute(select(Document).where(Document.kb_id == kb_id))
