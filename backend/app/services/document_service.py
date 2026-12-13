@@ -4,15 +4,28 @@ from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.config import settings
-from app.models.db_models import Document
+from app.models.db_models import Document, KnowledgeBase
 
 ALLOWED_EXTS = {".pdf", ".docx", ".xlsx", ".pptx", ".txt", ".md", ".html", ".csv"}
 MAX_FILE_SIZE = 200 * 1024 * 1024  # 200MB
+
+
+async def ensure_kb_owned(db: AsyncSession, kb_id: str, owner_id: str) -> None:
+    """Verify that the target knowledge base exists and belongs to owner_id."""
+    result = await db.execute(
+        select(KnowledgeBase).where(KnowledgeBase.kb_id == kb_id, KnowledgeBase.owner_id == owner_id)
+    )
+    if result.scalar_one_or_none() is None:
+        raise ValueError("4044:知识库不存在")
+
 
 async def save_upload(db: AsyncSession, file: UploadFile, owner_id: str, kb_id: str | None = None) -> Document:
     suffix = Path(file.filename or "file").suffix.lower()
     if suffix not in ALLOWED_EXTS:
         raise ValueError(f"5001:不支持的文件格式 {suffix}")
+    kb_id = kb_id or None
+    if kb_id is not None:
+        await ensure_kb_owned(db, kb_id, owner_id)
     doc_id = str(uuid.uuid4())
     save_dir = Path(settings.UPLOAD_DIR) / doc_id
     save_dir.mkdir(parents=True, exist_ok=True)

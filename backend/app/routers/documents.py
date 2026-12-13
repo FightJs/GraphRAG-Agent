@@ -17,10 +17,11 @@ async def upload(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        doc = await document_service.save_upload(db, file, user.user_id, kb_id)
+        doc = await document_service.save_upload(db, file, user.user_id, kb_id or None)
     except ValueError as e:
         code, msg = str(e).split(":", 1)
-        raise HTTPException(400, {"code": int(code), "msg": msg})
+        status = 404 if code == "4044" else 400
+        raise HTTPException(status, {"code": int(code), "msg": msg})
     return Resp.ok(_doc_dict(doc))
 
 @router.post("/api/v2/documents/batch-upload", status_code=202)
@@ -32,6 +33,11 @@ async def batch_upload(
 ):
     if len(files) > 10:
         raise HTTPException(400, {"code": 4007, "msg": "最多同时上传10个文件"})
+    try:
+        await document_service.ensure_kb_owned(db, kb_id, user.user_id)
+    except ValueError as e:
+        code, msg = str(e).split(":", 1)
+        raise HTTPException(404, {"code": int(code), "msg": msg})
     uploaded, failed = [], []
     for f in files:
         try:
