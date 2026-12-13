@@ -23,6 +23,8 @@ async def get_current_user(
     if not cred:
         raise HTTPException(status_code=401, detail={"code": 4010, "msg": "未提供认证信息"})
     payload = _decode(cred.credentials)
+    if payload.get("type") != "access":
+        raise HTTPException(status_code=401, detail={"code": 4010, "msg": "无效的 Access Token"})
     user_id: str = payload.get("sub", "")
     result = await db.execute(select(User).where(User.user_id == user_id))
     user = result.scalar_one_or_none()
