@@ -31,8 +31,12 @@ async def chat_complete(api_key: str, messages: list[dict], temperature: float =
         )
         resp.raise_for_status()
         data = resp.json()
-    content = data["choices"][0]["message"]["content"]
-    usage = data.get("usage", {})
+    choices = data.get("choices") or []
+    if not choices:
+        raise ValueError("LLM 响应缺少 choices")
+    message = choices[0].get("message") or {}
+    content = message.get("content") or ""
+    usage = data.get("usage") or {}
     return content, {
         "input_tokens": usage.get("prompt_tokens", 0),
         "output_tokens": usage.get("completion_tokens", 0),
@@ -48,8 +52,9 @@ async def chat_stream(api_key: str, messages: list[dict], temperature: float = 0
         "max_tokens": max_tokens,
         "stream": True,
     }
-    input_tokens_est = sum(len(m["content"]) for m in messages) // 2
+    input_tokens_est = sum(len(m.get("content") or "") for m in messages) // 2
     output_chars = 0
+    stream_usage: dict = {}
     async with httpx.AsyncClient(timeout=90.0) as client:
         async with client.stream(
             "POST",
@@ -65,8 +70,20 @@ async def chat_stream(api_key: str, messages: list[dict], temperature: float = 0
                 if not raw or raw == "[DONE]":
                     continue
                 chunk = json.loads(raw)
-                delta = chunk["choices"][0]["delta"].get("content")
+                if isinstance(chunk.get("usage"), dict):
+                    stream_usage = chunk["usage"]
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta_obj = choices[0].get("delta") or {}
+                delta = delta_obj.get("content")
                 if delta:
                     output_chars += len(delta)
                     yield {"delta": delta}
-    yield {"done": True, "usage": {"input_tokens": input_tokens_est, "output_tokens": output_chars}}
+    yield {
+        "done": True,
+        "usage": {
+            "input_tokens": stream_usage.get("prompt_tokens", input_tokens_est),
+            "output_tokens": stream_usage.get("completion_tokens", output_chars),
+        },
+    }
