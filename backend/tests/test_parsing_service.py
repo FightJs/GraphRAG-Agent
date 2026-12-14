@@ -156,3 +156,30 @@ def test_content_list_list_caption_and_footnote_do_not_crash():
     assert chunks
     assert any("表1 财务数据" in c["text"] for c in chunks)
     assert any("第一行 第二行" in c["text"] for c in chunks)
+
+
+def test_content_list_to_chunks_by_section_preserves_preamble():
+    blocks = [
+        {"type": "text", "content": "文档前言摘要内容", "page_idx": 0, "text_level": 0},
+        {"type": "text", "content": "第一章 背景", "page_idx": 1, "text_level": 1},
+        {"type": "text", "content": "正文第一段", "page_idx": 1, "text_level": 0},
+    ]
+    chunks = parsing_service.content_list_to_chunks(blocks, split_by="section", chunk_size=2000)
+    assert len(chunks) == 2
+    assert chunks[0]["section"] is None
+    assert chunks[0]["page_idx"] == 0
+    assert "文档前言摘要内容" in chunks[0]["text"]
+    assert chunks[1]["section"] == "第一章 背景"
+    assert "正文第一段" in chunks[1]["text"]
+
+
+def test_content_list_to_chunks_by_section_without_h1():
+    blocks = [
+        {"type": "text", "content": "二级标题", "page_idx": 0, "text_level": 2},
+        {"type": "text", "content": "无一级标题的正文内容", "page_idx": 1, "text_level": 0},
+    ]
+    chunks = parsing_service.content_list_to_chunks(blocks, split_by="section", chunk_size=2000)
+    assert len(chunks) == 1
+    assert chunks[0]["section"] is None
+    assert chunks[0]["page_idx"] == 0
+    assert "无一级标题的正文内容" in chunks[0]["text"]
