@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db_models import Notification, NotificationPreference, QARecord
@@ -31,7 +32,15 @@ async def get_preferences(db: AsyncSession, user_id: str) -> NotificationPrefere
     if pref:
         return pref
     pref = NotificationPreference(pref_id=str(uuid.uuid4()), user_id=user_id, **DEFAULT_PREFS)
-    db.add(pref)
+    try:
+        async with db.begin_nested():
+            db.add(pref)
+            await db.flush()
+    except IntegrityError:
+        result = await db.execute(
+            select(NotificationPreference).where(NotificationPreference.user_id == user_id)
+        )
+        return result.scalar_one()
     await db.commit()
     await db.refresh(pref)
     return pref
