@@ -65,7 +65,12 @@ class VectorStore:
         client = self._connect()
         rows = []
         for chunk, vec in zip(chunks, vectors):
-            chunk_id = str(chunk.get("id") or chunk.get("chunk_id") or uuid.uuid4())
+            raw_cid = chunk.get("id")
+            if raw_cid is None:
+                raw_cid = chunk.get("chunk_id")
+            if raw_cid is None:
+                raw_cid = chunk.get("chunk_index")
+            chunk_id = str(raw_cid) if raw_cid is not None else str(uuid.uuid4())
             rows.append({
                 "id": f"{doc_id}:{chunk_id}"[:64],
                 "owner_id": owner_id,
