@@ -34,7 +34,18 @@ async def get_kb(db: AsyncSession, kb_id: str, owner_id: str) -> KnowledgeBase:
 
 async def update_kb(db: AsyncSession, kb_id: str, owner_id: str, data: KBUpdate) -> KnowledgeBase:
     kb = await get_kb(db, kb_id, owner_id)
-    for k, v in data.model_dump(exclude_none=True).items():
+    patch = data.model_dump(exclude_none=True)
+    if "name" in patch:
+        existing = await db.execute(
+            select(KnowledgeBase).where(
+                KnowledgeBase.owner_id == owner_id,
+                KnowledgeBase.name == patch["name"],
+                KnowledgeBase.kb_id != kb_id,
+            )
+        )
+        if existing.scalar_one_or_none():
+            raise ValueError("4092:该知识库名称已存在")
+    for k, v in patch.items():
         setattr(kb, k, v)
     kb.updated_at = datetime.utcnow()
     await db.commit()
