@@ -30,3 +30,7 @@ class TaskOut(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class BatchIndexRequest(BaseModel):
+    doc_ids: list[str]
