@@ -5,7 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.config import settings
 from app.models.db_models import Document, QARecord
-from app.services import key_vault_service, llm_client, embedding_service, vector_store, media_store
+from app.services import key_vault_service, llm_client, embedding_service, media_store
+from app.services.vector_store import vector_store
 from app.services.parsing_service import normalize_chunks
 
 logger = logging.getLogger(__name__)
@@ -233,7 +234,8 @@ def _rrf_fuse(ranked_lists: list[list[dict]], k: int = 60) -> list[dict]:
     keep: dict[str, dict] = {}
     for hits in ranked_lists:
         for rank, hit in enumerate(hits, start=1):
-            key = str(hit.get("chunk_id") or hit.get("text", "")[:64])
+            cid = hit.get("chunk_id")
+            key = str(cid) if cid is not None and str(cid) != "" else hit.get("text", "")[:64]
             scores[key] = scores.get(key, 0.0) + 1.0 / (k + rank)
             if key not in keep:
                 item = dict(hit)
@@ -297,9 +299,10 @@ async def _agentic_retrieve(
         keyword_hits: list[dict] = []
         retrieved = _retrieve_chunks(sq, chunks, top_k=top_k)
         for i, c in enumerate(retrieved, start=1):
+            raw_cid = c.get("chunk_id") if c.get("chunk_id") is not None else c.get("chunk_index")
             keyword_hits.append({
                 "doc_id": doc_id,
-                "chunk_id": c.get("chunk_index"),
+                "chunk_id": str(raw_cid) if raw_cid is not None else None,
                 "text": c.get("text") or "",
                 "page_idx": c.get("page_idx") or 0,
                 "media_refs": c.get("media_refs") or [],
