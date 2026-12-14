@@ -392,6 +392,19 @@ def content_list_to_chunks(
         current: list[str] = []
         current_title = ""
         current_pages: set[int] = set()
+
+        def _flush_section() -> None:
+            joined = "\n".join(current).strip()
+            if not joined:
+                return
+            raw_units.append(
+                {
+                    "text": joined,
+                    "page_idx": min(current_pages) if current_pages else None,
+                    "section": current_title or None,
+                }
+            )
+
         for i, block in enumerate(blocks):
             if not isinstance(block, dict):
                 continue
@@ -402,16 +415,10 @@ def content_list_to_chunks(
                 continue
             page_idx = block.get("page_idx") if isinstance(block.get("page_idx"), int) else None
             if btype == "text" and (block.get("text_level") or 0) == 1:
-                if current and current_title:
-                    raw_units.append(
-                        {
-                            "text": "\n".join(current).strip(),
-                            "page_idx": min(current_pages) if current_pages else None,
-                            "section": current_title,
-                        }
-                    )
-                current_title = _block_text(block)[:30]
-                current = [f"# {_block_text(block)}\n"]
+                _flush_section()
+                heading = _block_text(block)
+                current_title = heading[:30]
+                current = [f"# {heading}\n"] if heading else []
                 current_pages = {page_idx} if page_idx is not None else set()
             else:
                 rendered = _render(i, block)
@@ -419,14 +426,7 @@ def content_list_to_chunks(
                     current.append(rendered)
                 if page_idx is not None:
                     current_pages.add(page_idx)
-        if current and current_title:
-            raw_units.append(
-                {
-                    "text": "\n".join(current).strip(),
-                    "page_idx": min(current_pages) if current_pages else None,
-                    "section": current_title,
-                }
-            )
+        _flush_section()
 
     chunks: list[dict] = []
     for unit in raw_units:
