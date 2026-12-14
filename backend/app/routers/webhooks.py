@@ -1,4 +1,5 @@
 import json
+from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
@@ -10,13 +11,32 @@ from app.models.db_models import User
 
 router = APIRouter(prefix="/api/v2/webhooks", tags=["webhooks"])
 
+VALID_EVENTS = {"index.completed", "index.failed"}
+
+
+def _validate_webhook_url(url: str) -> str:
+    cleaned = url.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or any(c.isspace() for c in cleaned):
+        raise HTTPException(400, {"code": 4001, "msg": "Webhook URL 需为有效的 http(s) 地址"})
+    return cleaned
+
+
+def _validate_webhook_events(events: list[str]) -> list[str]:
+    unique_events = list(dict.fromkeys(events))
+    if not unique_events:
+        raise HTTPException(400, {"code": 4001, "msg": "请至少选择一个触发事件"})
+    for e in unique_events:
+        if e not in VALID_EVENTS:
+            raise HTTPException(400, {"code": 4001, "msg": f"不支持的事件类型: {e}"})
+    return unique_events
+
+
 @router.post("", status_code=201)
 async def create_webhook(body: WebhookCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    valid_events = {"index.completed", "index.failed"}
-    for e in body.events:
-        if e not in valid_events:
-            raise HTTPException(400, {"code": 4001, "msg": f"不支持的事件类型: {e}"})
-    wh = await webhook_service.create_webhook(db, user.user_id, body.url, body.events, body.secret)
+    url = _validate_webhook_url(body.url)
+    events = _validate_webhook_events(body.events)
+    wh = await webhook_service.create_webhook(db, user.user_id, url, events, body.secret)
     return Resp.ok(_wh_dict(wh))
 
 @router.get("")
@@ -42,15 +62,12 @@ async def delete_webhook(webhook_id: str, user: User = Depends(get_current_user)
 
 @router.patch("/{webhook_id}")
 async def update_webhook(webhook_id: str, body: WebhookUpdate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    valid_events = {"index.completed", "index.failed"}
-    if body.events is not None:
-        for e in body.events:
-            if e not in valid_events:
-                raise HTTPException(400, {"code": 4001, "msg": f"不支持的事件类型: {e}"})
+    url = _validate_webhook_url(body.url) if body.url is not None else None
+    events = _validate_webhook_events(body.events) if body.events is not None else None
     try:
         wh = await webhook_service.update_webhook(
             db, webhook_id, user.user_id,
-            url=body.url, events=body.events, secret=body.secret, is_active=body.is_active,
+            url=url, events=events, secret=body.secret, is_active=body.is_active,
         )
     except ValueError as e:
         raise HTTPException(404, {"code": 4044, "msg": str(e).split(":", 1)[-1]})
