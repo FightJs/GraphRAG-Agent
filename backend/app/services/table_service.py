@@ -51,6 +51,13 @@ def _norm_cell(value: Any) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _safe_span(raw: str | None) -> int:
+    try:
+        return max(1, int(str(raw).strip()))
+    except (TypeError, ValueError):
+        return 1
+
+
 class _HtmlTableParser(HTMLParser):
     """解析 HTML table，展开 colspan/rowspan 为规则网格。"""
 
@@ -79,8 +86,8 @@ class _HtmlTableParser(HTMLParser):
             self._cell = {
                 "tag": tag,
                 "text": "",
-                "colspan": max(1, int(attr.get("colspan") or 1)),
-                "rowspan": max(1, int(attr.get("rowspan") or 1)),
+                "colspan": _safe_span(attr.get("colspan")),
+                "rowspan": _safe_span(attr.get("rowspan")),
             }
             self._buf = []
             if tag == "th":
@@ -642,10 +649,11 @@ def attach_to_kg(
             continue
         seq = int(record["table_id"].rsplit("_", 1)[-1])
         node_id = make_table_node_id(doc_id, seq)
-        # 重建时覆盖同 id 节点
+        # 重建时覆盖同 id 节点并同步清理关联边与去重集合
         if node_id in existing_ids:
             kg["nodes"] = [n for n in kg["nodes"] if n.get("id") != node_id]
-            edges[:] = [e for e in edges if e.get("source") != node_id]
+            edges[:] = [e for e in edges if e.get("source") != node_id and e.get("target") != node_id]
+            edge_keys = {(e.get("source"), e.get("target"), e.get("relation")) for e in edges}
             existing_ids.discard(node_id)
 
         label = _skeleton_label(record)

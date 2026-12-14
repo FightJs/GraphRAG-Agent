@@ -248,3 +248,37 @@ def test_normalize_chunks_defaults_media_refs():
     with_refs = [{"text": "x {{TABLE:tbl_x_0000}}", "page_idx": 1}]
     norm2 = parsing_service.normalize_chunks(with_refs)
     assert norm2[0]["media_refs"] == ["tbl_x_0000"]
+
+
+def test_parse_html_table_tolerates_invalid_spans():
+    html = (
+        "<table>"
+        "<tr><th colspan='auto'>指标</th><th rowspan='1.5'>值</th></tr>"
+        "<tr><td colspan='0'>准确率</td><td rowspan='-2'>95%</td></tr>"
+        "</table>"
+    )
+    record = table_service.parse_table(_table_block(html), DOC_ID, 0)
+    assert record["parse_meta"]["parser"] == "html_table_parser"
+    assert record["headers"] == [["指标", "值"]]
+    assert record["rows"] == [["准确率", "95%"]]
+
+
+def test_attach_to_kg_idempotent_preserves_mentions_and_has_table():
+    record = table_service.parse_table(_table_block(HTML_TABLE), DOC_ID, 0)
+    record["summary_status"] = "ok"
+    record["summary"] = "本表对比了 A组 的准确率指标"
+    kg = {
+        "doc_id": DOC_ID,
+        "nodes": [{"id": "concept_1_x", "label": "A组", "type": "CONCEPT", "attributes": {}}],
+        "edges": [],
+        "meta": {},
+    }
+    once = table_service.attach_to_kg(kg, [record], DOC_ID, original_name="demo.pdf")
+    twice = table_service.attach_to_kg(once, [record], DOC_ID, original_name="demo.pdf")
+    table_node = next(n for n in twice["nodes"] if n["type"] == "TABLE")
+    rels = {(e["source"], e["relation"], e["target"]) for e in twice["edges"]}
+    doc_node = next(n["id"] for n in twice["nodes"] if n["type"] == "DOCUMENT")
+    assert (doc_node, "HAS_TABLE", table_node["id"]) in rels
+    assert (table_node["id"], "MENTIONS", "concept_1_x") in rels
+    assert len([e for e in twice["edges"] if e["relation"] == "HAS_TABLE"]) == 1
+    assert len([e for e in twice["edges"] if e["relation"] == "MENTIONS"]) == 1
