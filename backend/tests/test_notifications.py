@@ -185,3 +185,27 @@ class TestNotifications:
     async def test_notifications_require_auth(self, client):
         r = await client.get("/api/v2/notifications")
         assert r.status_code == 401
+
+    async def test_get_preferences_concurrent_initialization(self, client):
+        import asyncio
+        import uuid
+
+        uid = str(uuid.uuid4())
+        reg = await client.post(
+            "/api/v2/auth/register",
+            json={
+                "username": f"np_{uid[:8]}",
+                "email": f"np_{uid[:8]}@graphrag.test",
+                "password": "TestPass123",
+            },
+        )
+        assert reg.status_code == 201
+        user_id = reg.json()["data"]["user"]["user_id"]
+
+        async def _fetch():
+            async with AsyncSessionLocal() as db:
+                return await notification_service.get_preferences(db, user_id)
+
+        prefs = await asyncio.gather(*(_fetch() for _ in range(5)))
+        assert len({p.pref_id for p in prefs}) == 1
+        assert all(p.user_id == user_id for p in prefs)
