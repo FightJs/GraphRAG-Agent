@@ -1,10 +1,13 @@
-import os, uuid, shutil
+import logging, os, uuid, shutil
 from pathlib import Path
 from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.config import settings
 from app.models.db_models import Document
+from app.services.vector_store import vector_store
+
+logger = logging.getLogger(__name__)
 
 ALLOWED_EXTS = {".pdf", ".docx", ".xlsx", ".pptx", ".txt", ".md", ".html", ".csv"}
 MAX_FILE_SIZE = 200 * 1024 * 1024  # 200MB
@@ -67,5 +70,9 @@ async def delete_doc(db: AsyncSession, doc_id: str, owner_id: str) -> None:
     chunks_file = Path(settings.CHUNKS_DIR) / f"{doc_id}.json"
     if chunks_file.exists():
         chunks_file.unlink()
+    try:
+        vector_store.delete_doc(doc_id)
+    except Exception as exc:
+        logger.warning("vector store cleanup failed for doc %s: %s", doc_id, exc)
     await db.delete(doc)
     await db.commit()
