@@ -1,3 +1,4 @@
+import json
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,21 +31,30 @@ async def query(body: QARequest, user: User = Depends(get_current_user), db: Asy
 async def kb_query(body: KBQARequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     if len(body.doc_ids) > 10:
         raise HTTPException(400, {"code": 4007, "msg": "最多同时选10份文档参与联合检索"})
+    doc_ids = list(dict.fromkeys(d.strip() for d in body.doc_ids if d.strip()))
+    if not doc_ids:
+        raise HTTPException(400, {"code": 4007, "msg": "请至少选择1份文档参与联合检索"})
     mode = body.options.retrieval_mode
     if body.stream:
         return StreamingResponse(
-            qa_service.kb_qa_stream(db, body.kb_id, body.doc_ids, body.question, user.user_id, mode),
+            qa_service.kb_qa_stream(db, body.kb_id, doc_ids, body.question, user.user_id, mode),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
-    # non-stream: collect SSE and return plain JSON
-    full = ""
-    async for chunk in qa_service.kb_qa_stream(db, body.kb_id, body.doc_ids, body.question, user.user_id, mode):
+    # non-stream: collect SSE and return plain JSON, propagating error events
+    full = None
+    async for chunk in qa_service.kb_qa_stream(db, body.kb_id, doc_ids, body.question, user.user_id, mode):
+        data_lines = [l[5:].strip() for l in chunk.splitlines() if l.startswith("data:")]
+        if not data_lines:
+            continue
+        payload = json.loads(data_lines[0])
+        if chunk.startswith("event: error"):
+            err_code = int(payload.get("code", 5000))
+            err_msg = payload.get("msg", "联合问答失败")
+            status = 404 if str(err_code).startswith("404") else 500 if str(err_code).startswith("500") else 400
+            raise HTTPException(status, {"code": err_code, "msg": err_msg})
         if chunk.startswith("event: done"):
-            import json
-            data_line = [l for l in chunk.split("\n") if l.startswith("data:")]
-            if data_line:
-                full = json.loads(data_line[0][5:])
+            full = payload
     return Resp.ok(full or {"msg": "no result"})
 
 @router.get("/api/v1/qa/history")
