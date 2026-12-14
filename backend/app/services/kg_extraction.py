@@ -1,6 +1,7 @@
 """知识图谱抽取 — 调用 LLM 从文档分块中抽取实体与关系，合并为单张图"""
 import json
 import logging
+import re
 import uuid
 from collections import defaultdict
 from datetime import datetime
@@ -44,35 +45,39 @@ def sanitize_exclusive_types(nodes: list[dict]) -> list[dict]:
     return kept
 
 
+def _extract_array_items(content: str, field_name: str) -> list[dict]:
+    """从可能被截断的 JSON 文本中提取指定数组字段里已完整的对象列表。"""
+    match = re.search(rf'"{re.escape(field_name)}"\s*:\s*\[', content)
+    if not match:
+        return []
+    idx = match.end()
+    length = len(content)
+    decoder = json.JSONDecoder()
+    items: list[dict] = []
+    while idx < length:
+        while idx < length and content[idx] in " \t\r\n,":
+            idx += 1
+        if idx >= length or content[idx] == "]":
+            break
+        try:
+            obj, next_idx = decoder.raw_decode(content, idx)
+        except json.JSONDecodeError:
+            break
+        if isinstance(obj, dict):
+            items.append(obj)
+        idx = next_idx
+    return items
+
+
 def _try_recover_json(content: str) -> dict | None:
     """尝试从截断的 JSON 字符串中抢救已完整的 nodes/edges 数组"""
-    import re
     try:
         # 尝试直接解析
         return json.loads(content)
     except json.JSONDecodeError:
         pass
-    # 截断发生在 nodes 数组中间——尝试提取已完整的元素
-    nodes, edges = [], []
-    nodes_match = re.search(r'"nodes"\s*:\s*(\[.*?\])', content, re.DOTALL)
-    if nodes_match:
-        try:
-            nodes = json.loads(nodes_match.group(1))
-        except json.JSONDecodeError:
-            # 数组本身也截断了，取到最后一个完整的 } 为止
-            raw = nodes_match.group(1)
-            last_close = raw.rfind('}')
-            if last_close > 0:
-                try:
-                    nodes = json.loads(raw[:last_close + 1] + ']')
-                except json.JSONDecodeError:
-                    pass
-    edges_match = re.search(r'"edges"\s*:\s*(\[.*?\])', content, re.DOTALL)
-    if edges_match:
-        try:
-            edges = json.loads(edges_match.group(1))
-        except json.JSONDecodeError:
-            pass
+    nodes = _extract_array_items(content, "nodes")
+    edges = _extract_array_items(content, "edges")
     if nodes or edges:
         logger.warning("JSON was truncated; recovered %d nodes, %d edges", len(nodes), len(edges))
         return {"nodes": nodes, "edges": edges}
@@ -133,8 +138,14 @@ def _merge_chunk_results(chunk_results: list[dict]) -> dict:
                     "id": global_id,
                     "label": label,
                     "type": ntype,
-                    "attributes": node.get("attributes") or {},
+                    "attributes": dict(node.get("attributes") or {}),
                 }
+            else:
+                existing_attrs = merged_nodes[key].setdefault("attributes", {})
+                for attr_k, attr_v in (node.get("attributes") or {}).items():
+                    if attr_k not in existing_attrs or existing_attrs[attr_k] in (None, "", [], {}):
+                        if attr_v not in (None, "", [], {}):
+                            existing_attrs[attr_k] = attr_v
             local_id = node.get("local_id")
             if local_id:
                 local_to_global[str(local_id)] = node_id_map[key]
