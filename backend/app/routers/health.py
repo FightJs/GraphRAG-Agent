@@ -23,13 +23,37 @@ async def system_status(
     user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    # DB stats
-    doc_total = (await db.execute(select(func.count(Document.doc_id)))).scalar() or 0
-    doc_indexed = (await db.execute(select(func.count(Document.doc_id)).where(Document.status == "indexed"))).scalar() or 0
-    doc_failed = (await db.execute(select(func.count(Document.doc_id)).where(Document.status == "failed"))).scalar() or 0
-    doc_indexing = (await db.execute(select(func.count(Document.doc_id)).where(Document.status == "indexing"))).scalar() or 0
-    user_total = (await db.execute(select(func.count(User.user_id)))).scalar() or 0
-    qa_total = (await db.execute(select(func.count(QARecord.query_id)))).scalar() or 0
+    # DB stats (scoped to the authenticated user to prevent cross-tenant leakage)
+    doc_total = (
+        await db.execute(select(func.count(Document.doc_id)).where(Document.owner_id == user.user_id))
+    ).scalar() or 0
+    doc_indexed = (
+        await db.execute(
+            select(func.count(Document.doc_id)).where(
+                Document.owner_id == user.user_id, Document.status == "indexed"
+            )
+        )
+    ).scalar() or 0
+    doc_failed = (
+        await db.execute(
+            select(func.count(Document.doc_id)).where(
+                Document.owner_id == user.user_id, Document.status == "failed"
+            )
+        )
+    ).scalar() or 0
+    doc_indexing = (
+        await db.execute(
+            select(func.count(Document.doc_id)).where(
+                Document.owner_id == user.user_id, Document.status == "indexing"
+            )
+        )
+    ).scalar() or 0
+    user_total = (
+        await db.execute(select(func.count(User.user_id)).where(User.user_id == user.user_id))
+    ).scalar() or 0
+    qa_total = (
+        await db.execute(select(func.count(QARecord.query_id)).where(QARecord.user_id == user.user_id))
+    ).scalar() or 0
 
     # Provider key presence (no secrets)
     providers = {}
