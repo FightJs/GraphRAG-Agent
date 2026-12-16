@@ -13,13 +13,13 @@ async def save_upload(db: AsyncSession, file: UploadFile, owner_id: str, kb_id: 
     suffix = Path(file.filename or "file").suffix.lower()
     if suffix not in ALLOWED_EXTS:
         raise ValueError(f"5001:不支持的文件格式 {suffix}")
+    content = await file.read()
+    if len(content) > MAX_FILE_SIZE:
+        raise ValueError("5002:文件超过200MB限制")
     doc_id = str(uuid.uuid4())
     save_dir = Path(settings.UPLOAD_DIR) / doc_id
     save_dir.mkdir(parents=True, exist_ok=True)
     save_path = save_dir / (doc_id + suffix)
-    content = await file.read()
-    if len(content) > MAX_FILE_SIZE:
-        raise ValueError("5002:文件超过200MB限制")
     with open(save_path, "wb") as f:
         f.write(content)
     doc = Document(
@@ -32,9 +32,13 @@ async def save_upload(db: AsyncSession, file: UploadFile, owner_id: str, kb_id: 
         file_path=str(save_path),
         file_size=len(content),
     )
-    db.add(doc)
-    await db.commit()
-    await db.refresh(doc)
+    try:
+        db.add(doc)
+        await db.commit()
+        await db.refresh(doc)
+    except Exception:
+        shutil.rmtree(save_dir, ignore_errors=True)
+        raise
     return doc
 
 async def list_docs(db: AsyncSession, owner_id: str, kb_id: str | None = None) -> list[Document]:
