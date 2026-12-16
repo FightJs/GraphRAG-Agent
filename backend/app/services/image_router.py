@@ -56,7 +56,9 @@ def heuristic_route(caption: str, width: int, height: int) -> RouteDecision:
     """无 VLM Key 或 VLM 失败时的降级启发式路由。"""
     cap = caption or ""
     if width and height and (
-        width < settings.IMAGE_MIN_SIDE_PX or height < settings.IMAGE_MIN_SIDE_PX
+        width < settings.IMAGE_MIN_SIDE_PX
+        or height < settings.IMAGE_MIN_SIDE_PX
+        or width * height < settings.IMAGE_MIN_AREA_PX
     ):
         return RouteDecision(
             decision="skip",
@@ -134,9 +136,11 @@ def apply_decision_rules(decision: RouteDecision) -> RouteDecision:
     """按 SPEC §6.4 对 kind 与置信度做硬约束。"""
     min_conf = settings.MEDIA_ROUTE_MIN_CONFIDENCE
     if decision.image_kind in SKIP_KINDS:
+        decision.decision = "skip"
         return decision
     if decision.confidence < min_conf and decision.decision != "skip":
         # 低置信：先 OCR，质量差再描述（由 final_text/服务层补跑）
+        decision.decision = "ocr"
         return decision
     if decision.image_kind in OCR_KINDS:
         decision.decision = "ocr"

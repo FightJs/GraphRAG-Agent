@@ -390,3 +390,24 @@ def test_label_fallback_page_and_image_id():
     assert image_service.image_node_label(meta, 0) == "第3页图片#0"
     meta2 = {"image_id": "img_x", "caption_raw": "", "page_idx": None, "final_text": "t", "status": "ok"}
     assert image_service.image_node_label(meta2, 1) == "img_x"
+
+
+def test_apply_decision_rules_forces_skip_and_low_conf_ocr():
+    logo = image_router.RouteDecision("describe", 0.9, "logo", "", "m", 1)
+    assert image_router.apply_decision_rules(logo).decision == "skip"
+
+    deco = image_router.RouteDecision("ocr", 0.85, "decorative", "", "m", 1)
+    assert image_router.apply_decision_rules(deco).decision == "skip"
+
+    low_conf_desc = image_router.RouteDecision("describe", 0.2, "chart", "", "m", 1)
+    assert image_router.apply_decision_rules(low_conf_desc).decision == "ocr"
+
+    low_conf_skip = image_router.RouteDecision("skip", 0.2, "unknown", "", "m", 1)
+    assert image_router.apply_decision_rules(low_conf_skip).decision == "skip"
+
+
+def test_heuristic_route_skips_small_area_above_min_side():
+    # 24x24: 单边 >= 16 但面积 576 < 1024，启发式路由应跳过
+    route = image_router.heuristic_route("", 24, 24)
+    assert route.decision == "skip"
+    assert route.image_kind == "decorative"
