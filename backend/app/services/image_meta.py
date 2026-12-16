@@ -18,7 +18,7 @@ def extract_caption(block: dict) -> tuple[str, str]:
     if isinstance(img_caption, str) and img_caption.strip():
         return img_caption.strip(), "img_caption"
     if isinstance(img_caption, list):
-        joined = " ".join(str(x).strip() for x in img_caption if str(x).strip())
+        joined = " ".join(str(x).strip() for x in img_caption if x is not None and str(x).strip())
         if joined:
             return joined, "img_caption"
 
@@ -26,7 +26,7 @@ def extract_caption(block: dict) -> tuple[str, str]:
     if isinstance(image_caption, str) and image_caption.strip():
         return image_caption.strip(), "image_caption"
     if isinstance(image_caption, list):
-        joined = " ".join(str(x).strip() for x in image_caption if str(x).strip())
+        joined = " ".join(str(x).strip() for x in image_caption if x is not None and str(x).strip())
         if joined:
             return joined, "image_caption"
 
@@ -131,8 +131,8 @@ def assemble_final_text(
     if ocr.get("status") == "ok" and ocr_text and not ocr_good and desc_ok:
         # 路由选了 OCR 但质量差（过短/低置信），MAY 采用 describe 并标记 fallback
         return desc_text, "description", True
-    if ocr.get("status") == "ok" and ocr_text and not ocr_ok:
-        # 有文本但过短；若 describe 不可用仍可短暂采用 OCR 文本
+    if ocr.get("status") == "ok" and ocr_text and not ocr_good:
+        # 低质量/过短 OCR 文本；若 describe 不可用仍保留 OCR 文本兜底
         if not desc_ok:
             return ocr_text, "ocr_text", False
     if desc_ok:
