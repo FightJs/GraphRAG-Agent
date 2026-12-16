@@ -16,6 +16,31 @@ class MinerUError(Exception):
     pass
 
 
+def _decode_json_response(resp: httpx.Response, context: str) -> dict:
+    try:
+        body = resp.json()
+    except ValueError as exc:
+        raise MinerUError(f"{context} 返回非合法 JSON: {exc}") from exc
+    if not isinstance(body, dict):
+        raise MinerUError(f"{context} 响应顶层必须是对象")
+    return body
+
+
+def _decode_json_bytes(raw: bytes, context: str):
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise MinerUError(f"{context} JSON 解析失败: {exc}") from exc
+
+
+def _is_valid_zip_member(name: str) -> bool:
+    return (
+        not name.endswith("/")
+        and not name.startswith("__MACOSX/")
+        and not Path(name).name.startswith("._")
+    )
+
+
 def _auth(api_key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}"}
 
@@ -77,7 +102,7 @@ async def extract_pdf(api_key: str, file_path: str, filename: str | None = None)
             raise MinerUError(f"MinerU 提交失败: {exc}") from exc
         if batch_resp.status_code >= 400:
             raise MinerUError(f"file-urls/batch HTTP {batch_resp.status_code}: {batch_resp.text[:400]}")
-        body = batch_resp.json()
+        body = _decode_json_response(batch_resp, "file-urls/batch")
         if body.get("code") != 0:
             raise MinerUError(f"file-urls/batch error: {body}")
 
@@ -113,7 +138,7 @@ async def _poll_batch(client: httpx.AsyncClient, api_key: str, batch_id: str) ->
             resp.raise_for_status()
         except httpx.HTTPError as exc:
             raise MinerUError(f"轮询失败: {exc}") from exc
-        body = resp.json()
+        body = _decode_json_response(resp, "extract-results/batch")
         if body.get("code") != 0:
             raise MinerUError(f"batch poll error: {body}")
         items = (body.get("data") or {}).get("extract_result") or []
@@ -126,7 +151,7 @@ async def _poll_batch(client: httpx.AsyncClient, api_key: str, batch_id: str) ->
             result = item.get("result") or {}
             if result.get("content_list_url") or result.get("full_zip_url") or result.get("zip_url"):
                 return result
-            if item.get("full_zip_url"):
+            if item.get("content_list_url") or item.get("full_zip_url") or item.get("zip_url"):
                 return item
             raise MinerUError(f"完成结果缺少下载链接: {item}")
         if state == "failed":
@@ -156,7 +181,7 @@ async def _fetch_outputs(client: httpx.AsyncClient, result: dict) -> dict:
     content_list_url = result.get("content_list_url")
     if content_list_url:
         raw = await _download_bytes(client, content_list_url)
-        content_list = json.loads(raw.decode("utf-8"))
+        content_list = _decode_json_bytes(raw, "content_list.json")
 
     markdown_url = result.get("markdown_url")
     if markdown_url:
@@ -169,12 +194,16 @@ async def _fetch_outputs(client: httpx.AsyncClient, result: dict) -> dict:
         if not zip_url:
             raise MinerUError(f"MinerU 结果中没有 content_list/zip: {result}")
         zip_bytes = await _download_bytes(client, zip_url)
-        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-            names = zf.namelist()
+        try:
+            zf_ctx = zipfile.ZipFile(io.BytesIO(zip_bytes))
+        except zipfile.BadZipFile as exc:
+            raise MinerUError(f"MinerU zip 文件损坏: {exc}") from exc
+        with zf_ctx as zf:
+            names = [n for n in zf.namelist() if _is_valid_zip_member(n)]
             member = next((n for n in names if n.endswith("content_list.json")), None)
             if not member:
                 raise MinerUError(f"zip 中未找到 content_list.json: {names}")
-            content_list = json.loads(zf.read(member).decode("utf-8"))
+            content_list = _decode_json_bytes(zf.read(member), member)
             md_member = next((n for n in names if n.endswith("output.md")), None)
             if md_member:
                 markdown = zf.read(md_member).decode("utf-8", errors="ignore")
