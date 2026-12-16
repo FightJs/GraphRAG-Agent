@@ -390,3 +390,40 @@ def test_label_fallback_page_and_image_id():
     assert image_service.image_node_label(meta, 0) == "第3页图片#0"
     meta2 = {"image_id": "img_x", "caption_raw": "", "page_idx": None, "final_text": "t", "status": "ok"}
     assert image_service.image_node_label(meta2, 1) == "img_x"
+
+
+def test_extract_caption_filters_none_items():
+    cap, src = image_meta.extract_caption({"img_caption": [None, "  "]})
+    assert cap == ""
+    assert src == "empty"
+
+    cap2, src2 = image_meta.extract_caption({"image_caption": [None, "图3", None]})
+    assert cap2 == "图3"
+    assert src2 == "image_caption"
+
+
+def test_assemble_final_text_keeps_low_conf_long_ocr_without_describe():
+    long_ocr = "这是一段长度超过阈值的OCR识别正文内容"
+    ocr_low_conf = {"status": "ok", "text": long_ocr, "avg_confidence": 0.2}
+
+    text, kind, fb = image_meta.assemble_final_text(
+        ocr_low_conf,
+        {"status": "skipped", "text": ""},
+        "图注",
+        min_ocr_chars=8,
+        min_ocr_conf=0.5,
+    )
+    assert text == long_ocr
+    assert kind == "ocr_text"
+    assert fb is False
+
+    text2, kind2, fb2 = image_meta.assemble_final_text(
+        ocr_low_conf,
+        {"status": "ok", "text": "VLM描述内容"},
+        "图注",
+        min_ocr_chars=8,
+        min_ocr_conf=0.5,
+    )
+    assert text2 == "VLM描述内容"
+    assert kind2 == "description"
+    assert fb2 is True
