@@ -66,19 +66,36 @@ async def vision_chat(
             if resp.status_code >= 400:
                 # 不记录 body 中可能的 base64
                 raise VlmError(f"VLM HTTP {resp.status_code}")
-            data = resp.json()
+            try:
+                data = resp.json()
+            except ValueError as exc:
+                raise VlmError(f"VLM 响应不是合法 JSON: {exc}") from exc
     except httpx.HTTPError as exc:
         raise VlmError(f"VLM 请求失败: {exc}") from exc
 
-    choices = data.get("choices") or []
-    if not choices:
-        raise VlmError("VLM 响应缺少 choices")
-    message = choices[0].get("message") or {}
-    content = message.get("content") or ""
-    if isinstance(content, list):
+    if not isinstance(data, dict):
+        raise VlmError("VLM 响应格式错误")
+
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise VlmError("VLM 响应缺少有效 choices")
+    raw_message = choices[0].get("message")
+    message = raw_message if isinstance(raw_message, dict) else {}
+    content = message.get("content")
+    if content is None:
+        content = ""
+    elif isinstance(content, list):
         # OpenRouter 有时返回 content parts
-        content = "".join(
-            part.get("text", "") if isinstance(part, dict) else str(part) for part in content
-        )
+        parts: list[str] = []
+        for part in content:
+            if part is None:
+                continue
+            if isinstance(part, dict):
+                text_val = part.get("text")
+                if text_val is not None:
+                    parts.append(str(text_val))
+            else:
+                parts.append(str(part))
+        content = "".join(parts)
     used_model = data.get("model") or model_name
     return str(content), str(used_model)
