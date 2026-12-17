@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 import httpx
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -37,7 +37,10 @@ def encrypt_secret(secret: str) -> str:
 
 
 def decrypt_secret(ciphertext: str) -> str:
-    return _fernet().decrypt(ciphertext.encode()).decode()
+    try:
+        return _fernet().decrypt(ciphertext.encode()).decode()
+    except InvalidToken as exc:
+        raise ValueError("API Key 解密失败，请重新配置") from exc
 
 
 def _key_hint(secret: str) -> str:
@@ -161,13 +164,16 @@ async def get_verified_secret_or_none(db: AsyncSession, user_id: str, provider: 
 
 
 async def verify_provider(provider: str, api_key: str) -> None:
+    cleaned_key = api_key.strip()
+    if not cleaned_key:
+        raise ValueError("验证失败：API Key 不能为空")
     try:
         if provider == "deepseek":
-            await _verify_deepseek(api_key)
+            await _verify_deepseek(cleaned_key)
         elif provider == "mineru":
-            await _verify_mineru(api_key)
+            await _verify_mineru(cleaned_key)
         elif provider == "embedding":
-            await _verify_openrouter_embedding(api_key)
+            await _verify_openrouter_embedding(cleaned_key)
         else:
             raise ValueError("不支持的 API Key 类型")
     except httpx.HTTPError as exc:
@@ -206,5 +212,11 @@ async def _verify_openrouter_embedding(api_key: str) -> None:
             headers={"Authorization": f"Bearer {api_key}"}, json=payload,
         )
     response.raise_for_status()
-    if not response.json().get("data"):
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise ValueError("验证失败：Embedding 服务返回了非 JSON 响应") from exc
+    if not isinstance(body, dict):
+        raise ValueError("验证失败：Embedding 服务响应格式无效")
+    if not body.get("data"):
         raise ValueError("验证失败：Embedding 服务未返回向量")
