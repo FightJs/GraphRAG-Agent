@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,11 +57,25 @@ def _normalize_relpath(raw) -> str:
     return path.lstrip("/")
 
 
+def _is_ignored_zip_member(name: str) -> bool:
+    if not name or name.endswith("/"):
+        return True
+    norm = _normalize_relpath(name)
+    if not norm:
+        return True
+    parts = norm.split("/")
+    if "__MACOSX" in parts:
+        return True
+    if parts[-1].startswith("._"):
+        return True
+    return False
+
+
 def _lookup_zip_member(names: list[str], img_path: str) -> str | None:
     target = _normalize_relpath(img_path)
     if not target:
         return None
-    name_map = {_normalize_relpath(n): n for n in names}
+    name_map = {_normalize_relpath(n): n for n in names if not _is_ignored_zip_member(n)}
     if target in name_map:
         return name_map[target]
     # 兼容 zip 顶层多包一层目录（如 <task_id>/images/xxx.jpg）
@@ -106,9 +121,9 @@ def load_existing_assets(doc_id: str) -> dict[str, ImageAsset]:
             continue
         image_id = path.stem
         try:
-            img = Image.open(path)
-            img.load()
-            w, h = img.size
+            with Image.open(path) as img:
+                img.load()
+                w, h = img.size
         except Exception:
             continue
         assets[image_id] = ImageAsset(
@@ -135,46 +150,45 @@ def ensure_zip_assets(doc_id: str, content_list: list[dict], zip_bytes: bytes | 
         return load_existing_assets(doc_id) if image_blocks else {}
 
     try:
-        zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            assets: dict[str, ImageAsset] = {}
+            names = zf.namelist()
+            seq = 0
+            for block in image_blocks:
+                img_path = block.get("img_path") or ""
+                image_id = make_image_id(doc_id, seq)
+                seq += 1
+                member = _lookup_zip_member(names, img_path)
+                if not member:
+                    continue
+                try:
+                    data = zf.read(member)
+                except (KeyError, zipfile.BadZipFile, zlib.error, RuntimeError):
+                    continue
+                try:
+                    img = _decode_image(data)
+                except Exception:
+                    continue
+                ext = _ext_from_name(member)
+                local_path = out_dir / f"{image_id}.{ext}"
+                if ext in ("jpg", "jpeg", "png", "webp", "bmp"):
+                    local_path.write_bytes(data)
+                else:
+                    # 统一规范化为 PNG 副本
+                    ext = "png"
+                    local_path = out_dir / f"{image_id}.png"
+                    img.save(local_path, format="PNG")
+                assets[image_id] = ImageAsset(
+                    image_id=image_id,
+                    local_path=local_path,
+                    origin_relpath=_normalize_relpath(member),
+                    width=img.size[0],
+                    height=img.size[1],
+                    ext=ext,
+                )
+            return assets
     except zipfile.BadZipFile as exc:
         raise ImageAssetError(f"无效的 zip 数据: {exc}") from exc
-
-    assets: dict[str, ImageAsset] = {}
-    names = zf.namelist()
-    seq = 0
-    for block in image_blocks:
-        img_path = block.get("img_path") or ""
-        image_id = make_image_id(doc_id, seq)
-        seq += 1
-        member = _lookup_zip_member(names, img_path)
-        if not member:
-            continue
-        try:
-            data = zf.read(member)
-        except KeyError:
-            continue
-        try:
-            img = _decode_image(data)
-        except Exception:
-            continue
-        ext = _ext_from_name(member)
-        local_path = out_dir / f"{image_id}.{ext}"
-        if ext in ("jpg", "jpeg", "png", "webp", "bmp"):
-            local_path.write_bytes(data)
-        else:
-            # 统一规范化为 PNG 副本
-            ext = "png"
-            local_path = out_dir / f"{image_id}.png"
-            img.save(local_path, format="PNG")
-        assets[image_id] = ImageAsset(
-            image_id=image_id,
-            local_path=local_path,
-            origin_relpath=_normalize_relpath(member),
-            width=img.size[0],
-            height=img.size[1],
-            ext=ext,
-        )
-    return assets
 
 
 def resolve(block: dict, doc_id: str, seq: int, assets: dict[str, ImageAsset] | None = None) -> tuple[str, Path | None]:
@@ -193,7 +207,12 @@ def is_too_small(width: int, height: int) -> bool:
 
 def resize_for_vlm(image_bytes: bytes, max_side: int | None = None) -> bytes:
     """最长边缩放到 ≤ max_side，返回 PNG bytes。"""
-    max_side = max_side or settings.VLM_MAX_IMAGE_SIDE
+    if max_side is not None and max_side <= 0:
+        raise ValueError("max_side 必须为正整数")
+    resolved_max_side = settings.VLM_MAX_IMAGE_SIDE if max_side is None else max_side
+    if resolved_max_side <= 0:
+        raise ValueError("max_side 必须为正整数")
+    max_side = resolved_max_side
     img = Image.open(io.BytesIO(image_bytes))
     img.load()
     if img.mode not in ("RGB", "L"):
