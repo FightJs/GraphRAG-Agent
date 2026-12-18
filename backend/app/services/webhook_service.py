@@ -2,6 +2,7 @@ import json, uuid, hmac, hashlib
 from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from app.database import AsyncSessionLocal
 from app.models.db_models import Webhook, WebhookDelivery
 
 async def create_webhook(db: AsyncSession, owner_id: str, url: str, events: list[str], secret: str | None = None) -> Webhook:
@@ -80,7 +81,38 @@ async def dispatch_event(db: AsyncSession, owner_id: str, event: str, data: dict
         import asyncio
         asyncio.create_task(_send(wh.url, payload, wh.secret_plain, delivery.delivery_id))
 
-async def _send(url: str, payload: dict, secret: str | None, delivery_id: str):
+async def _record_delivery_result(
+    delivery_id: str,
+    *,
+    status: str,
+    response_code: int | None = None,
+    session_factory=None,
+) -> None:
+    """Persist webhook delivery outcome and HTTP status code without raising."""
+    factory = session_factory or AsyncSessionLocal
+    try:
+        async with factory() as session:
+            result = await session.execute(
+                select(WebhookDelivery).where(WebhookDelivery.delivery_id == delivery_id)
+            )
+            delivery = result.scalar_one_or_none()
+            if not delivery:
+                return
+            delivery.status = status
+            delivery.response_code = response_code
+            await session.commit()
+    except Exception:
+        pass
+
+
+async def _send(
+    url: str,
+    payload: dict,
+    secret: str | None,
+    delivery_id: str,
+    *,
+    session_factory=None,
+):
     import httpx
     headers = {"Content-Type": "application/json"}
     if secret:
@@ -88,6 +120,18 @@ async def _send(url: str, payload: dict, secret: str | None, delivery_id: str):
         headers["X-GraphRAG-Signature"] = f"sha256={sig}"
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            await client.post(url, json=payload, headers=headers)
+            resp = await client.post(url, json=payload, headers=headers)
+        status = "success" if 200 <= resp.status_code < 300 else "failed"
+        await _record_delivery_result(
+            delivery_id,
+            status=status,
+            response_code=resp.status_code,
+            session_factory=session_factory,
+        )
     except Exception:
-        pass  # 静默失败，生产环境应实现重试逻辑
+        await _record_delivery_result(
+            delivery_id,
+            status="failed",
+            response_code=None,
+            session_factory=session_factory,
+        )
