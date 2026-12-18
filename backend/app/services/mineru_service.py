@@ -5,6 +5,7 @@ import asyncio
 import io
 import json
 import zipfile
+import zlib
 from pathlib import Path
 
 import httpx
@@ -203,10 +204,16 @@ async def _fetch_outputs(client: httpx.AsyncClient, result: dict) -> dict:
             member = next((n for n in names if n.endswith("content_list.json")), None)
             if not member:
                 raise MinerUError(f"zip 中未找到 content_list.json: {names}")
-            content_list = _decode_json_bytes(zf.read(member), member)
+            try:
+                content_list = _decode_json_bytes(zf.read(member), member)
+            except (zipfile.BadZipFile, zlib.error, RuntimeError, KeyError) as exc:
+                raise MinerUError(f"MinerU zip 成员读取失败 ({member}): {exc}") from exc
             md_member = next((n for n in names if n.endswith("output.md")), None)
             if md_member:
-                markdown = zf.read(md_member).decode("utf-8", errors="ignore")
+                try:
+                    markdown = zf.read(md_member).decode("utf-8", errors="ignore")
+                except (zipfile.BadZipFile, zlib.error, RuntimeError, KeyError) as exc:
+                    raise MinerUError(f"MinerU zip 成员读取失败 ({md_member}): {exc}") from exc
 
     if not isinstance(content_list, list):
         raise MinerUError("content_list.json 顶层必须是数组")

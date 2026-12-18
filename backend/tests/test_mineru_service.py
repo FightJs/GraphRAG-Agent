@@ -55,6 +55,22 @@ async def test_fetch_outputs_wraps_corrupt_zip_as_mineru_error():
 
 
 @pytest.mark.asyncio
+async def test_fetch_outputs_wraps_corrupt_zip_member_read_as_mineru_error(monkeypatch):
+    zip_bytes = _make_zip({"doc/content_list.json": b"[]"})
+    original_read = zipfile.ZipFile.read
+
+    def corrupt_member(self, name, pwd=None):
+        if name == "doc/content_list.json":
+            raise zipfile.BadZipFile("CRC check failed")
+        return original_read(self, name, pwd=pwd)
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", corrupt_member)
+    client = _FakeClient({"https://cdn.example/member.zip": _FakeDownloadResp(zip_bytes)})
+    with pytest.raises(mineru_service.MinerUError, match="zip 成员读取失败"):
+        await mineru_service._fetch_outputs(client, {"full_zip_url": "https://cdn.example/member.zip"})
+
+
+@pytest.mark.asyncio
 async def test_fetch_outputs_wraps_invalid_json_as_mineru_error():
     client = _FakeClient({"https://cdn.example/c.json": _FakeDownloadResp(b"{not-json")})
     with pytest.raises(mineru_service.MinerUError, match="JSON 解析失败"):
