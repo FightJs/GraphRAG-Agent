@@ -35,20 +35,33 @@ async def describe(
     *,
     mime: str = "image/png",
 ) -> DescriptionResult:
-    if not vlm_key:
-        return DescriptionResult(status="failed", error="缺少 OpenRouter API Key")
+    started = time.perf_counter()
+    cleaned_key = vlm_key.strip() if isinstance(vlm_key, str) else ""
+    if not cleaned_key:
+        return DescriptionResult(
+            status="failed",
+            error="缺少 OpenRouter API Key",
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+    if not image_bytes:
+        return DescriptionResult(
+            status="failed",
+            error="图片内容为空",
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
 
     prompt_parts = ["请描述这张图片。"]
-    if caption:
-        prompt_parts.append(f"已知 caption：{caption[:200]}")
-    if page_context:
-        prompt_parts.append(f"同页文本摘要（仅供参考，不要照抄）：{page_context[:200]}")
+    cleaned_caption = caption.strip() if isinstance(caption, str) else ""
+    cleaned_context = page_context.strip() if isinstance(page_context, str) else ""
+    if cleaned_caption:
+        prompt_parts.append(f"已知 caption：{cleaned_caption[:200]}")
+    if cleaned_context:
+        prompt_parts.append(f"同页文本摘要（仅供参考，不要照抄）：{cleaned_context[:200]}")
     prompt = "\n".join(prompt_parts)
 
-    started = time.perf_counter()
     try:
         content, used_model = await vlm_client.vision_chat(
-            vlm_key,
+            cleaned_key,
             image_bytes=image_bytes,
             prompt=prompt,
             mime=mime,
@@ -64,7 +77,11 @@ async def describe(
         return DescriptionResult(text=text, status="ok", model=used_model, latency_ms=latency_ms)
     except Exception as exc:
         logger.warning("VLM 描述失败: %s", exc)
-        return DescriptionResult(status="failed", error=str(exc))
+        return DescriptionResult(
+            status="failed",
+            error=str(exc),
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
 
 
 def to_meta_block(result: DescriptionResult) -> dict:
