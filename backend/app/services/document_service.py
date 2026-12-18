@@ -13,15 +13,19 @@ async def save_upload(db: AsyncSession, file: UploadFile, owner_id: str, kb_id: 
     suffix = Path(file.filename or "file").suffix.lower()
     if suffix not in ALLOWED_EXTS:
         raise ValueError(f"5001:不支持的文件格式 {suffix}")
-    doc_id = str(uuid.uuid4())
-    save_dir = Path(settings.UPLOAD_DIR) / doc_id
-    save_dir.mkdir(parents=True, exist_ok=True)
-    save_path = save_dir / (doc_id + suffix)
     content = await file.read()
     if len(content) > MAX_FILE_SIZE:
         raise ValueError("5002:文件超过200MB限制")
-    with open(save_path, "wb") as f:
-        f.write(content)
+    doc_id = str(uuid.uuid4())
+    save_dir = Path(settings.UPLOAD_DIR) / doc_id
+    save_path = save_dir / (doc_id + suffix)
+    try:
+        save_dir.mkdir(parents=True, exist_ok=True)
+        with open(save_path, "wb") as f:
+            f.write(content)
+    except OSError:
+        shutil.rmtree(save_dir, ignore_errors=True)
+        raise
     doc = Document(
         doc_id=doc_id,
         kb_id=kb_id,
@@ -32,8 +36,13 @@ async def save_upload(db: AsyncSession, file: UploadFile, owner_id: str, kb_id: 
         file_path=str(save_path),
         file_size=len(content),
     )
-    db.add(doc)
-    await db.commit()
+    try:
+        db.add(doc)
+        await db.commit()
+    except Exception:
+        shutil.rmtree(save_dir, ignore_errors=True)
+        raise
+    # Commit 成功后，refresh 失败也不能删除文件，否则已提交记录会指向缺失路径。
     await db.refresh(doc)
     return doc
 
