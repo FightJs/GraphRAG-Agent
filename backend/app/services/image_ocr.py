@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -76,32 +77,55 @@ def normalize_ocr_text(text: str) -> str:
 
 
 def _result_from_rapidocr(raw) -> tuple[str, float, list]:
-    """兼容 rapidocr v2/v3 返回结构：Result 对象或 (boxes, texts, scores) 元组。"""
-    texts: list[str] = []
-    scores: list[float] = []
-    detail: list = []
+    """兼容 RapidOCR v1/v2 检测列表、三元组和 v3 Result 对象。"""
+    def score_value(value) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        score = float(value)
+        return score if math.isfinite(score) and 0.0 <= score <= 1.0 else None
+
+    def from_pairs(text_values, score_values) -> tuple[str, float, list]:
+        details: list[tuple[str, float]] = []
+        if not isinstance(text_values, (list, tuple)) or not isinstance(score_values, (list, tuple)):
+            return "", 0.0, details
+        for text, raw_score in zip(text_values, score_values):
+            score = score_value(raw_score)
+            if not isinstance(text, str) or not text.strip() or score is None:
+                continue
+            details.append((text, score))
+        avg = sum(score for _, score in details) / len(details) if details else 0.0
+        return "\n".join(text for text, _ in details), avg, details
+
+    def is_detection(row) -> bool:
+        return (
+            isinstance(row, (list, tuple))
+            and len(row) >= 3
+            and isinstance(row[1], str)
+        )
+
+    def from_detections(rows) -> tuple[str, float, list]:
+        if not isinstance(rows, (list, tuple)):
+            return "", 0.0, []
+        return from_pairs([row[1] for row in rows if is_detection(row)],
+                          [row[2] for row in rows if is_detection(row)])
 
     # v3 Result object
     if hasattr(raw, "txts") and hasattr(raw, "scores"):
-        list_txts = list(raw.txts or [])
-        list_scores = [float(s) for s in (raw.scores or [])]
-        return "\n".join(t for t in list_txts if t), (
-            sum(list_scores) / len(list_scores) if list_scores else 0.0
-        ), list(zip(list_txts, list_scores))
+        return from_pairs(raw.txts or [], raw.scores or [])
+
+    if is_detection(raw):
+        return from_pairs([raw[1]], [raw[2]])
+
+    if isinstance(raw, (list, tuple)) and raw and all(is_detection(row) for row in raw):
+        return from_detections(raw)
+
+    # v1/v2: (result_list, elapsed) where each detection is [box, text, score].
+    if isinstance(raw, (list, tuple)) and len(raw) == 2:
+        return from_detections(raw[0])
 
     # v2 tuple: (boxes, txts, scores)
     if isinstance(raw, (tuple, list)) and len(raw) >= 3:
-        txts = raw[1] or []
-        scores_raw = raw[2] or []
-        texts = [str(t) for t in txts]
-        scores = [float(s) for s in scores_raw]
-        detail = list(zip(texts, scores))
-        avg = sum(scores) / len(scores) if scores else 0.0
-        return "\n".join(t for t in texts if t), avg, detail
-
-    # 单元素列表
-    if isinstance(raw, (tuple, list)) and len(raw) == 1:
-        return _result_from_rapidocr(raw[0])
+        return from_pairs(raw[1], raw[2])
 
     return "", 0.0, []
 
