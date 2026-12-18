@@ -47,17 +47,21 @@ async def login_user(db: AsyncSession, email: str, password: str) -> User:
     user = result.scalar_one_or_none()
     if not user:
         raise ValueError("4011:邮箱或密码错误")
-    if user.locked_until and user.locked_until > datetime.utcnow():
-        raise ValueError("4291:账户已锁定，请15分钟后再试")
+    now = datetime.utcnow()
+    if user.locked_until:
+        if user.locked_until > now:
+            raise ValueError("4291:账户已锁定，请15分钟后再试")
+        user.failed_login_count = 0
+        user.locked_until = None
     if not verify_password(password, user.password_hash):
         user.failed_login_count = (user.failed_login_count or 0) + 1
         if user.failed_login_count >= 5:
-            user.locked_until = datetime.utcnow() + timedelta(minutes=15)
+            user.locked_until = now + timedelta(minutes=15)
         await db.commit()
         raise ValueError("4011:邮箱或密码错误")
     user.failed_login_count = 0
     user.locked_until = None
-    user.last_login_at = datetime.utcnow()
+    user.last_login_at = now
     await db.commit()
     await db.refresh(user)
     return user

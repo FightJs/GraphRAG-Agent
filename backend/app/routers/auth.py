@@ -9,6 +9,7 @@ from app.services.auth_service import (
 )
 from app.dependencies import get_current_user, get_refresh_token_user
 from app.models.db_models import User
+from app.config import settings
 
 router = APIRouter(prefix="/api/v2/auth", tags=["auth"])
 
@@ -22,7 +23,7 @@ async def register(body: RegisterRequest, response: Response, db: AsyncSession =
     access = create_access_token(user.user_id)
     refresh = create_refresh_token(user.user_id)
     response.set_cookie("refresh_token", refresh, httponly=True, samesite="strict", path="/api/v2/auth/refresh", max_age=7*24*3600)
-    return Resp.ok({"access_token": access, "token_type": "Bearer", "expires_in": 86400,
+    return Resp.ok({"access_token": access, "token_type": "Bearer", "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
                     "user": {"user_id": user.user_id, "username": user.username, "email": user.email}})
 
 @router.post("/login")
@@ -36,7 +37,7 @@ async def login(body: LoginRequest, response: Response, db: AsyncSession = Depen
     access = create_access_token(user.user_id)
     refresh = create_refresh_token(user.user_id)
     response.set_cookie("refresh_token", refresh, httponly=True, samesite="strict", path="/api/v2/auth/refresh", max_age=7*24*3600)
-    return Resp.ok({"access_token": access, "token_type": "Bearer", "expires_in": 86400,
+    return Resp.ok({"access_token": access, "token_type": "Bearer", "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
                     "user": {"user_id": user.user_id, "username": user.username, "email": user.email}})
 
 @router.post("/refresh")
@@ -44,7 +45,7 @@ async def refresh_token(response: Response, user: User = Depends(get_refresh_tok
     access = create_access_token(user.user_id)
     new_refresh = create_refresh_token(user.user_id)
     response.set_cookie("refresh_token", new_refresh, httponly=True, samesite="strict", path="/api/v2/auth/refresh", max_age=7*24*3600)
-    return Resp.ok({"access_token": access, "token_type": "Bearer", "expires_in": 86400})
+    return Resp.ok({"access_token": access, "token_type": "Bearer", "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60})
 
 @router.post("/logout")
 async def logout(response: Response, user: User = Depends(get_current_user)):
