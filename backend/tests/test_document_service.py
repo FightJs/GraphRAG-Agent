@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import builtins
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,9 +13,10 @@ from app.services import document_service
 
 
 class _FakeDb:
-    def __init__(self, fail_commit: bool = False):
+    def __init__(self, fail_commit: bool = False, fail_refresh: bool = False):
         self.added = []
         self.fail_commit = fail_commit
+        self.fail_refresh = fail_refresh
 
     def add(self, obj):
         self.added.append(obj)
@@ -24,6 +26,8 @@ class _FakeDb:
             raise RuntimeError("db commit failed")
 
     async def refresh(self, obj):
+        if self.fail_refresh:
+            raise RuntimeError("db refresh failed")
         return None
 
 
@@ -42,6 +46,26 @@ async def test_save_upload_oversize_does_not_create_orphan_dir(tmp_path, monkeyp
 
 
 @pytest.mark.asyncio
+async def test_save_upload_cleans_partial_dir_when_file_write_fails(tmp_path, monkeypatch):
+    upload_root = tmp_path / "uploads"
+    upload_root.mkdir()
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(upload_root))
+    real_open = builtins.open
+
+    def fail_upload_open(path, *args, **kwargs):
+        if Path(path).parent.parent == upload_root:
+            raise OSError("disk full")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", fail_upload_open)
+    up = UploadFile(filename="ok.txt", file=io.BytesIO(b"hello"))
+    with pytest.raises(OSError, match="disk full"):
+        await document_service.save_upload(_FakeDb(), up, "user-1")
+
+    assert list(upload_root.iterdir()) == []
+
+
+@pytest.mark.asyncio
 async def test_save_upload_cleans_up_dir_on_db_error(tmp_path, monkeypatch):
     upload_root = tmp_path / "uploads"
     upload_root.mkdir()
@@ -52,6 +76,21 @@ async def test_save_upload_cleans_up_dir_on_db_error(tmp_path, monkeypatch):
         await document_service.save_upload(_FakeDb(fail_commit=True), up, "user-1")
 
     assert list(upload_root.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_save_upload_keeps_file_when_refresh_fails_after_commit(tmp_path, monkeypatch):
+    upload_root = tmp_path / "uploads"
+    upload_root.mkdir()
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(upload_root))
+
+    up = UploadFile(filename="ok.txt", file=io.BytesIO(b"hello"))
+    with pytest.raises(RuntimeError, match="db refresh failed"):
+        await document_service.save_upload(_FakeDb(fail_refresh=True), up, "user-1")
+
+    saved_dirs = list(upload_root.iterdir())
+    assert len(saved_dirs) == 1
+    assert list(saved_dirs[0].iterdir())[0].read_bytes() == b"hello"
 
 
 @pytest.mark.asyncio

@@ -18,10 +18,14 @@ async def save_upload(db: AsyncSession, file: UploadFile, owner_id: str, kb_id: 
         raise ValueError("5002:文件超过200MB限制")
     doc_id = str(uuid.uuid4())
     save_dir = Path(settings.UPLOAD_DIR) / doc_id
-    save_dir.mkdir(parents=True, exist_ok=True)
     save_path = save_dir / (doc_id + suffix)
-    with open(save_path, "wb") as f:
-        f.write(content)
+    try:
+        save_dir.mkdir(parents=True, exist_ok=True)
+        with open(save_path, "wb") as f:
+            f.write(content)
+    except OSError:
+        shutil.rmtree(save_dir, ignore_errors=True)
+        raise
     doc = Document(
         doc_id=doc_id,
         kb_id=kb_id,
@@ -35,10 +39,11 @@ async def save_upload(db: AsyncSession, file: UploadFile, owner_id: str, kb_id: 
     try:
         db.add(doc)
         await db.commit()
-        await db.refresh(doc)
     except Exception:
         shutil.rmtree(save_dir, ignore_errors=True)
         raise
+    # Commit 成功后，refresh 失败也不能删除文件，否则已提交记录会指向缺失路径。
+    await db.refresh(doc)
     return doc
 
 async def list_docs(db: AsyncSession, owner_id: str, kb_id: str | None = None) -> list[Document]:
