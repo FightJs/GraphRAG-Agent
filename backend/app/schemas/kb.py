@@ -1,12 +1,22 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from datetime import datetime
 from typing import Optional
 
 class KBCreate(BaseModel):
-    name: str
+    name: str = Field(..., max_length=64)
     description: str = ""
     color: str = "blue"
     icon: str = "database"
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("知识库名称不能为空")
+        if len(cleaned) > 64:
+            raise ValueError("知识库名称长度不能超过64个字符")
+        return cleaned
 
 class KBUpdate(BaseModel):
     name: Optional[str] = None
