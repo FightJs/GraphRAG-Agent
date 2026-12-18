@@ -1,3 +1,5 @@
+import re
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +11,28 @@ from app.dependencies import get_current_user
 from app.models.db_models import User
 
 router = APIRouter(tags=["qa"])
+
+
+def _http_error(exc: ValueError, default_status: int = 400) -> HTTPException:
+    """将服务错误码转换为 HTTP 错误，未知格式安全回退。"""
+    raw_message = str(exc)
+    code = default_status * 10 + 1
+    message = raw_message
+    match = re.match(r"^(\d{4,}):(.*)$", raw_message, re.DOTALL)
+    if match:
+        code = int(match.group(1))
+        message = match.group(2)
+        status = {
+            400: 400,
+            401: 401,
+            403: 403,
+            404: 404,
+            409: 409,
+            500: 500,
+        }.get(code // 10, default_status)
+    else:
+        status = default_status
+    return HTTPException(status_code=status, detail={"code": code, "msg": message})
 
 @router.post("/api/v1/qa/query")
 async def query(body: QARequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
@@ -22,8 +46,7 @@ async def query(body: QARequest, user: User = Depends(get_current_user), db: Asy
     try:
         result = await qa_service.qa_sync(db, body.doc_id, body.question, user.user_id, mode)
     except ValueError as e:
-        code, msg = str(e).split(":", 1)
-        raise HTTPException(400, {"code": int(code), "msg": msg})
+        raise _http_error(e) from e
     return Resp.ok(result)
 
 @router.post("/api/v2/qa/kb-query")
@@ -70,6 +93,5 @@ async def feedback(
     try:
         result = await qa_service.submit_feedback(db, query_id, user.user_id, body.rating, body.comment)
     except ValueError as e:
-        code, msg = str(e).split(":", 1)
-        raise HTTPException(409, {"code": int(code), "msg": msg})
+        raise _http_error(e, default_status=409) from e
     return Resp.ok(result)
