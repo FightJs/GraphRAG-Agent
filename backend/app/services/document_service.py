@@ -10,7 +10,9 @@ ALLOWED_EXTS = {".pdf", ".docx", ".xlsx", ".pptx", ".txt", ".md", ".html", ".csv
 MAX_FILE_SIZE = 200 * 1024 * 1024  # 200MB
 
 async def save_upload(db: AsyncSession, file: UploadFile, owner_id: str, kb_id: str | None = None) -> Document:
-    suffix = Path(file.filename or "file").suffix.lower()
+    raw_name = (file.filename or "").replace("\\", "/")
+    safe_name = Path(raw_name).name or "unknown"
+    suffix = Path(safe_name if safe_name != "unknown" else "file").suffix.lower()
     if suffix not in ALLOWED_EXTS:
         raise ValueError(f"5001:不支持的文件格式 {suffix}")
     doc_id = str(uuid.uuid4())
@@ -18,6 +20,9 @@ async def save_upload(db: AsyncSession, file: UploadFile, owner_id: str, kb_id: 
     save_dir.mkdir(parents=True, exist_ok=True)
     save_path = save_dir / (doc_id + suffix)
     content = await file.read()
+    if len(content) == 0:
+        shutil.rmtree(save_dir, ignore_errors=True)
+        raise ValueError("5004:上传文件不能为空")
     if len(content) > MAX_FILE_SIZE:
         raise ValueError("5002:文件超过200MB限制")
     with open(save_path, "wb") as f:
@@ -27,7 +32,7 @@ async def save_upload(db: AsyncSession, file: UploadFile, owner_id: str, kb_id: 
         kb_id=kb_id,
         owner_id=owner_id,
         filename=doc_id + suffix,
-        original_name=file.filename or "unknown",
+        original_name=safe_name,
         file_format=suffix.lstrip(".").upper(),
         file_path=str(save_path),
         file_size=len(content),
