@@ -577,6 +577,8 @@ async def get_history(db: AsyncSession, user_id: str, kb_id: str | None = None, 
     return list(result.scalars().all())
 
 async def submit_feedback(db: AsyncSession, query_id: str, user_id: str, rating: str, comment: str | None = None) -> dict:
+    if rating not in {"positive", "negative"}:
+        raise ValueError("4001:rating 必须为 positive 或 negative")
     from app.models.db_models import QAFeedback
     existing = await db.execute(select(QAFeedback).where(QAFeedback.query_id == query_id))
     if existing.scalar_one_or_none():
