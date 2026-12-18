@@ -6,12 +6,17 @@ import uuid
 from datetime import datetime
 
 async def create_kb(db: AsyncSession, owner_id: str, data: KBCreate) -> KnowledgeBase:
+    name = data.name.strip()
+    if not name:
+        raise ValueError("4001:知识库名称不能为空")
     existing = await db.execute(
-        select(KnowledgeBase).where(KnowledgeBase.owner_id == owner_id, KnowledgeBase.name == data.name)
+        select(KnowledgeBase).where(KnowledgeBase.owner_id == owner_id, KnowledgeBase.name == name)
     )
     if existing.scalar_one_or_none():
         raise ValueError("4092:该知识库名称已存在")
-    kb = KnowledgeBase(kb_id=str(uuid.uuid4()), owner_id=owner_id, **data.model_dump())
+    payload = data.model_dump()
+    payload["name"] = name
+    kb = KnowledgeBase(kb_id=str(uuid.uuid4()), owner_id=owner_id, **payload)
     db.add(kb)
     await db.commit()
     await db.refresh(kb)

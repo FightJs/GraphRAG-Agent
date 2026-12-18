@@ -25,13 +25,23 @@ def _kb_dict(kb, stats: dict) -> dict:
         "updated_at": kb.updated_at.isoformat() + "Z",
     }
 
+def _http_error(exc: ValueError, default_status: int = 400) -> HTTPException:
+    text = str(exc)
+    if ":" in text:
+        code_str, msg = text.split(":", 1)
+        if code_str.isdigit():
+            code = int(code_str)
+            status = 409 if code_str.startswith("409") else 404 if code_str.startswith("404") else default_status
+            return HTTPException(status, {"code": code, "msg": msg})
+    return HTTPException(default_status, {"code": 4000, "msg": text})
+
+
 @router.post("", status_code=201)
 async def create_kb(body: KBCreate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     try:
         kb = await kb_service.create_kb(db, user.user_id, body)
     except ValueError as e:
-        parts = str(e).split(":", 1)
-        raise HTTPException(409, {"code": int(parts[0]), "msg": parts[1]})
+        raise _http_error(e) from e
     stats = await kb_service.get_kb_stats(db, kb.kb_id)
     return Resp.ok(_kb_dict(kb, stats))
 
