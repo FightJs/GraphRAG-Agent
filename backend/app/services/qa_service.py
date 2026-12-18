@@ -124,17 +124,18 @@ def _select_kg_for_question(kg: dict, question: str, max_nodes: int = 50, max_ed
         return {"nodes": [], "edges": []}
 
     question = question or ""
+    valid_nodes = [n for n in nodes if isinstance(n, dict) and n.get("id") is not None]
     seed_ids = {
-        n["id"] for n in nodes
+        str(n["id"]) for n in valid_nodes
         if _label_hit(str(n.get("label", "")), question) or _label_hit(_node_text_blob(n), question)
     }
     # 宽松兜底：问题词出现在 label/attributes 任一处也算命中（避免无意义地倒全图）
     if not seed_ids:
         q_tokens = [t for t in _tokenize(question) if len(t) >= 2]
-        for n in nodes:
+        for n in valid_nodes:
             blob = _node_text_blob(n)
             if any(t in blob for t in q_tokens):
-                seed_ids.add(n["id"])
+                seed_ids.add(str(n["id"]))
     if not seed_ids:
         # KG-Only 语义：未命中实体时不回退全图，避免把无关原文/全图交给 LLM
         return {"nodes": [], "edges": []}
@@ -150,19 +151,23 @@ def _select_kg_for_question(kg: dict, question: str, max_nodes: int = 50, max_ed
 
     hop1 = set(seed_ids)
     for sid in seed_ids:
-        hop1 |= {n for n in adj.get(str(sid), set())}
+        hop1 |= set(adj.get(sid, set()))
     hop2 = set(hop1)
     for nid in hop1:
-        hop2 |= {n for n in adj.get(str(nid), set())}
+        hop2 |= set(adj.get(nid, set()))
 
     id_order = {nid: (0 if nid in seed_ids else 1 if nid in hop1 else 2) for nid in hop2}
-    ordered_ids = sorted(id_order, key=lambda nid: (id_order[nid], str(nid)))
+    ordered_ids = sorted(id_order, key=lambda nid: (id_order[nid], nid))
     keep_ids = set(ordered_ids[:max_nodes])
 
-    selected_nodes = [n for n in nodes if n["id"] in keep_ids]
-    selected_edges = [e for e in edges if e.get("source") in keep_ids and e.get("target") in keep_ids]
+    selected_nodes = [n for n in valid_nodes if str(n["id"]) in keep_ids]
+    selected_edges = [
+        e for e in edges
+        if e.get("source") is not None and e.get("target") is not None
+        and str(e.get("source")) in keep_ids and str(e.get("target")) in keep_ids
+    ]
     if not selected_nodes:
-        return {"nodes": nodes[:max_nodes], "edges": edges[:max_edges]}
+        return {"nodes": valid_nodes[:max_nodes], "edges": edges[:max_edges]}
     return {"nodes": selected_nodes[:max_nodes], "edges": selected_edges[:max_edges]}
 
 def _node_label_map(kg: dict) -> dict[str, str]:
@@ -220,7 +225,7 @@ def _hit_to_source(hit: dict, doc_id: str, doc_title: str) -> dict:
         "doc_id": hit.get("doc_id") or doc_id,
         "doc_name": doc_title,
         "doc_title": doc_title,
-        "page": int(hit.get("page_idx") or 0) + 1,
+        "page": _page_number(hit),
         "excerpt": excerpt,
         "snippet": excerpt,
         "chunk_id": hit.get("chunk_id"),
