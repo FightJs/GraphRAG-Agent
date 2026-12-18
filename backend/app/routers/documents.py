@@ -9,6 +9,15 @@ from app.models.db_models import User
 
 router = APIRouter(tags=["documents"])
 
+def _parse_value_error(exc: ValueError, default_code: int = 4000) -> tuple[int, str]:
+    text = str(exc)
+    if ":" in text:
+        code_str, msg = text.split(":", 1)
+        if code_str.isdigit():
+            return int(code_str), msg
+    return default_code, text
+
+
 @router.post("/api/v1/documents/upload", status_code=201)
 async def upload(
     file: UploadFile = File(...),
@@ -19,8 +28,8 @@ async def upload(
     try:
         doc = await document_service.save_upload(db, file, user.user_id, kb_id)
     except ValueError as e:
-        code, msg = str(e).split(":", 1)
-        raise HTTPException(400, {"code": int(code), "msg": msg})
+        code, msg = _parse_value_error(e)
+        raise HTTPException(400, {"code": code, "msg": msg})
     return Resp.ok(_doc_dict(doc))
 
 @router.post("/api/v2/documents/batch-upload", status_code=202)
