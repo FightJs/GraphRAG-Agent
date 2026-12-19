@@ -36,3 +36,33 @@ async def test_register_dual_user_email_and_username_collision_returns_409():
         )
         assert r3.status_code == 409
         assert r3.json()["detail"]["code"] == 4092
+
+
+@pytest.mark.asyncio
+async def test_auth_routes_handle_value_error_without_code_prefix(monkeypatch):
+    from app.routers import auth as auth_router
+
+    async def boom_register(*args, **kwargs):
+        raise ValueError("unexpected error without colon")
+
+    async def boom_login(*args, **kwargs):
+        raise ValueError("bad:not_a_number")
+
+    monkeypatch.setattr(auth_router, "register_user", boom_register)
+    monkeypatch.setattr(auth_router, "login_user", boom_login)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r_reg = await client.post(
+            "/api/v2/auth/register",
+            json={"username": "no_colon_u", "email": "nocolon@example.test", "password": "TestPass123"},
+        )
+        assert r_reg.status_code == 409
+        assert r_reg.json()["detail"] == {"code": 4092, "msg": "unexpected error without colon"}
+
+        r_login = await client.post(
+            "/api/v2/auth/login",
+            json={"email": "nocolon@example.test", "password": "TestPass123"},
+        )
+        assert r_login.status_code == 401
+        assert r_login.json()["detail"] == {"code": 4011, "msg": "bad:not_a_number"}
+
