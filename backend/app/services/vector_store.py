@@ -15,6 +15,26 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 COLLECTION = "doc_chunks"
+MAX_MEDIA_REFS_CHARS = 1900
+
+
+def _serialize_media_refs(refs, max_len: int = MAX_MEDIA_REFS_CHARS) -> str:
+    items = list(refs) if isinstance(refs, (list, tuple)) else []
+    while items:
+        encoded = json.dumps(items, ensure_ascii=False)
+        if len(encoded) <= max_len:
+            return encoded
+        items.pop()
+    return "[]"
+
+
+def _safe_page_idx(value) -> int:
+    if value is None or isinstance(value, bool):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
 
 
 class VectorStore:
@@ -72,8 +92,8 @@ class VectorStore:
                 "doc_id": doc_id,
                 "chunk_id": chunk_id,
                 "text": (chunk.get("text") or "")[:3900],
-                "page_idx": int(chunk.get("page_idx") or 0),
-                "media_refs": json.dumps(chunk.get("media_refs") or [], ensure_ascii=False)[:1900],
+                "page_idx": _safe_page_idx(chunk.get("page_idx")),
+                "media_refs": _serialize_media_refs(chunk.get("media_refs")),
                 "vector": vec,
             })
         client.delete(COLLECTION, filter=f'doc_id == "{doc_id}"')
