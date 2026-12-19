@@ -35,6 +35,21 @@ _AUTO_AGENTIC_NODE_THRESHOLD = 200
 def _kg_path(doc_id: str) -> Path:
     return Path(settings.KG_DIR) / f"{doc_id}.json"
 
+def _load_kg_safe(kp: Path, *, strict: bool = True) -> dict:
+    try:
+        data = json.loads(kp.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        if strict:
+            raise ValueError("5004:KG数据已损坏") from exc
+        logger.warning("corrupt KG file %s: %s", kp, exc)
+        return {"nodes": [], "edges": []}
+    if not isinstance(data, dict):
+        if strict:
+            raise ValueError("5004:KG数据已损坏")
+        logger.warning("non-dict KG file %s: %s", kp, type(data).__name__)
+        return {"nodes": [], "edges": []}
+    return data
+
 def _chunks_path(doc_id: str) -> Path:
     return Path(settings.CHUNKS_DIR) / f"{doc_id}.json"
 
@@ -351,7 +366,12 @@ async def qa_stream(db: AsyncSession, doc_id: str, question: str, user_id: str, 
     if not kp.exists():
         yield f"event: error\ndata: {json.dumps({'code': 4043, 'msg': 'KG数据不存在'}, ensure_ascii=False)}\n\n"
         return
-    kg = json.loads(kp.read_text(encoding="utf-8"))
+    try:
+        kg = _load_kg_safe(kp, strict=True)
+    except ValueError as exc:
+        msg = str(exc).split(":", 1)[-1]
+        yield f"event: error\ndata: {json.dumps({'code': 5004, 'msg': msg}, ensure_ascii=False)}\n\n"
+        return
     query_id = str(uuid.uuid4())
     mode_used = _normalize_mode(retrieval_mode, kg)
     doc_title = doc.original_name or doc_id
@@ -420,7 +440,7 @@ async def qa_sync(db: AsyncSession, doc_id: str, question: str, user_id: str, re
     kp = _kg_path(doc_id)
     if not kp.exists():
         raise ValueError("4043:KG数据不存在")
-    kg = json.loads(kp.read_text(encoding="utf-8"))
+    kg = _load_kg_safe(kp, strict=True)
     mode_used = _normalize_mode(retrieval_mode, kg)
     doc_title = doc.original_name or doc_id
     if mode_used == "agentic":
@@ -475,7 +495,7 @@ async def kb_qa_stream(db: AsyncSession, kb_id: str, doc_ids: list[str], questio
     total_nodes = 0
     for doc_id in doc_ids[:10]:
         kp = _kg_path(doc_id)
-        kg = json.loads(kp.read_text(encoding="utf-8")) if kp.exists() else {"nodes": [], "edges": []}
+        kg = _load_kg_safe(kp, strict=False) if kp.exists() else {"nodes": [], "edges": []}
         total_nodes += len(kg.get("nodes") or [])
         result_doc = await db.execute(select(Document).where(Document.doc_id == doc_id))
         doc = result_doc.scalar_one_or_none()
@@ -494,7 +514,10 @@ async def kb_qa_stream(db: AsyncSession, kb_id: str, doc_ids: list[str], questio
             chunks = _load_chunks(doc_id)
             retrieved = _retrieve_chunks(question, chunks, top_k=3)
             if retrieved:
-                contexts.append(f"【文档: {title}】\n" + "\n".join(c["text"] for c in retrieved))
+                contexts.append(
+                    f"【文档: {title}】\n"
+                    + "\n".join(media_store.expand_placeholders(doc_id, c["text"]) for c in retrieved)
+                )
                 sources.append(_chunk_to_source(retrieved[0], doc_id, title))
             elif kg.get("nodes"):
                 subgraph = _select_kg_for_question(kg, question)
