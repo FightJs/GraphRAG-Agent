@@ -97,3 +97,40 @@ async def test_pipeline_honors_cancellation_requested_during_stage4(monkeypatch)
         doc = await db.get(Document, doc_id)
         assert task.status == "cancelled"
         assert doc.status == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_cancel_route_handles_value_error_without_code_prefix(monkeypatch):
+    from httpx import ASGITransport, AsyncClient
+    from app.dependencies import require_provider_readiness
+    from app.main import app
+    from app.routers import index as index_router
+
+    suffix = uuid.uuid4().hex[:8]
+    dummy_user = User(
+        user_id=str(uuid.uuid4()),
+        username=f"idx_rt_{suffix}",
+        email=f"idx_rt_{suffix}@example.test",
+        password_hash="unused",
+    )
+
+    async def override_ready():
+        return dummy_user
+
+    async def override_user():
+        return dummy_user
+
+    async def boom_cancel(*args, **kwargs):
+        raise ValueError("cancel failed without prefix")
+
+    app.dependency_overrides[require_provider_readiness] = override_ready
+    app.dependency_overrides[index_router.get_current_user] = override_user
+    monkeypatch.setattr(index_service, "cancel_task", boom_cancel)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post("/api/v1/index/tasks/t-123/cancel")
+            assert resp.status_code == 400
+            assert resp.json()["detail"] == {"code": 4003, "msg": "cancel failed without prefix"}
+    finally:
+        app.dependency_overrides.clear()
+
