@@ -40,19 +40,39 @@ async def get_task(task_id: str, user: User = Depends(get_current_user), db: Asy
         raise HTTPException(404, {"code": 4042, "msg": str(e).split(":", 1)[-1]})
     return Resp.ok(_task_dict(task))
 
+def _parse_value_error(exc: ValueError) -> tuple[int, str]:
+    text = str(exc)
+    if ":" in text:
+        code, msg = text.split(":", 1)
+        if code.isdigit():
+            return int(code), msg
+    return 4001, text
+
+
+def _parse_stages(raw: str | None) -> list:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, list) else []
+    except (TypeError, ValueError):
+        return []
+
+
 @router.post("/api/v1/index/tasks/{task_id}/cancel")
 async def cancel_index_task(task_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     try:
         result = await index_service.cancel_task(db, task_id, user.user_id)
     except ValueError as e:
-        code, msg = str(e).split(":", 1)
-        raise HTTPException(400 if code != "4041" else 404, {"code": int(code), "msg": msg})
+        code, msg = _parse_value_error(e)
+        status = 404 if code in (4041, 4042) else 400
+        raise HTTPException(status, {"code": code, "msg": msg})
     return Resp.ok(result)
 
 def _task_dict(task) -> dict:
     return {
         "task_id": task.task_id, "doc_id": task.doc_id, "status": task.status,
-        "progress": task.progress, "stages": json.loads(task.stages_json),
+        "progress": task.progress, "stages": _parse_stages(task.stages_json),
         "error_message": task.error_message,
         "created_at": task.created_at.isoformat() + "Z",
         "updated_at": task.updated_at.isoformat() + "Z",
