@@ -47,14 +47,17 @@ def _extract_docx(file_path: str) -> tuple[str, int]:
 
 def _extract_xlsx(file_path: str) -> tuple[str, int]:
     wb = load_workbook(file_path, data_only=True, read_only=True)
-    lines = []
-    for sheet in wb.worksheets:
-        lines.append(f"# 表: {sheet.title}")
-        for row in sheet.iter_rows(values_only=True):
-            cells = [str(c) for c in row if c is not None]
-            if cells:
-                lines.append(" | ".join(cells))
-    return "\n".join(lines), len(wb.worksheets)
+    try:
+        lines = []
+        for sheet in wb.worksheets:
+            lines.append(f"# 表: {sheet.title}")
+            for row in sheet.iter_rows(values_only=True):
+                cells = [str(c) for c in row if c is not None]
+                if cells:
+                    lines.append(" | ".join(cells))
+        return "\n".join(lines), len(wb.worksheets)
+    finally:
+        wb.close()
 
 
 def _extract_pptx(file_path: str) -> tuple[str, int]:
