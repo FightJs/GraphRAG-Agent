@@ -21,7 +21,7 @@ async def get_kg(db: AsyncSession, doc_id: str, owner_id: str) -> dict:
         raise ValueError("4043:KG数据不存在")
     try:
         data = json.loads(kp.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
         raise ValueError("5004:KG数据已损坏") from exc
     if not isinstance(data, dict):
         raise ValueError("5004:KG数据已损坏")

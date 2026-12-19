@@ -47,6 +47,18 @@ async def test_get_kg_rejects_non_dict_json(tmp_path, monkeypatch):
         await kg_service.get_kg(db, "doc-2", "u-1")  # type: ignore[arg-type]
 
 
+@pytest.mark.asyncio
+async def test_get_kg_rejects_invalid_utf8(tmp_path, monkeypatch):
+    kg_dir = tmp_path / "kg"
+    kg_dir.mkdir(parents=True, exist_ok=True)
+    (kg_dir / "doc-3.json").write_bytes(b"\xff\xfe{\"nodes\":[]}")
+    monkeypatch.setattr(settings, "KG_DIR", str(kg_dir))
+
+    db = _FakeDB(SimpleNamespace(doc_id="doc-3", owner_id="u-1", status="indexed"))
+    with pytest.raises(ValueError, match=r"^5004:"):
+        await kg_service.get_kg(db, "doc-3", "u-1")  # type: ignore[arg-type]
+
+
 def test_kg_router_http_error_mapping():
     e500 = _http_error(ValueError("5004:KG数据已损坏"))
     assert e500.status_code == 500
