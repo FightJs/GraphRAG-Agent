@@ -50,3 +50,20 @@ def test_extract_xlsx_closes_workbook_on_success_and_error(tmp_path, monkeypatch
     with pytest.raises(RuntimeError, match="corrupt row"):
         parsing_service.extract_text(str(xlsx_path), "xlsx")
     assert closed_flags[-1] == "closed-on-error"
+
+
+def test_normalize_chunks_handles_non_list_null_index_and_inferred_media_mode():
+    assert parsing_service.normalize_chunks({"unexpected": "dict"}) == []
+    assert parsing_service.normalize_chunks("not-a-list") == []
+
+    chunks = parsing_service.normalize_chunks([
+        {"text": "Plain chunk", "chunk_index": None},
+        {"content": "See {{TABLE:tbl_12345678_0000}}", "chunk_index": True},
+    ])
+    assert len(chunks) == 2
+    assert chunks[0]["chunk_index"] == 0
+    assert chunks[0]["media_mode"] == "legacy"
+    assert chunks[1]["chunk_index"] == 1
+    assert chunks[1]["media_refs"] == ["tbl_12345678_0000"]
+    assert chunks[1]["media_mode"] == "enhanced"
+
