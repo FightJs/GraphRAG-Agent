@@ -28,6 +28,18 @@ def _serialize_media_refs(refs, max_len: int = MAX_MEDIA_REFS_CHARS) -> str:
     return "[]"
 
 
+def _deserialize_media_refs(raw) -> list:
+    if isinstance(raw, list):
+        return raw
+    if not raw or not isinstance(raw, str):
+        return []
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
 def _safe_page_idx(value) -> int:
     if value is None or isinstance(value, bool):
         return 0
@@ -135,7 +147,7 @@ class VectorStore:
                 "doc_id": entity.get("doc_id"),
                 "text": entity.get("text") or "",
                 "page_idx": entity.get("page_idx") or 0,
-                "media_refs": json.loads(entity.get("media_refs") or "[]"),
+                "media_refs": _deserialize_media_refs(entity.get("media_refs")),
                 "score": hit.get("distance") or hit.get("score") or 0.0,
                 "source": "vector",
             })

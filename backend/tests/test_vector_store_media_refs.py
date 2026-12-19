@@ -51,3 +51,37 @@ def test_upsert_chunks_bounds_media_refs_to_valid_json_and_handles_bad_page_idx(
 
     assert row1["page_idx"] == 0
     assert row1["media_refs"] == "[]"
+
+
+def test_search_recovers_from_truncated_or_non_list_media_refs(monkeypatch):
+    store = VectorStore()
+    fake = _FakeMilvusClient()
+    fake.search_hits = [
+        {
+            "entity": {
+                "chunk_id": "0",
+                "doc_id": "doc-1",
+                "text": "truncated json hit",
+                "page_idx": 2,
+                "media_refs": '["img_12345678_0001", "img_1234',
+            },
+            "distance": 0.91,
+        },
+        {
+            "entity": {
+                "chunk_id": "1",
+                "doc_id": "doc-1",
+                "text": "non-list json hit",
+                "page_idx": 3,
+                "media_refs": '{"unexpected": "object"}',
+            },
+            "distance": 0.85,
+        },
+    ]
+    monkeypatch.setattr(store, "_connect", lambda: fake)
+
+    hits = store.search(query_vector=[0.1, 0.2], owner_id="user-1", doc_ids=["doc-1"], top_k=5)
+    assert len(hits) == 2
+    assert hits[0]["media_refs"] == []
+    assert hits[1]["media_refs"] == []
+
