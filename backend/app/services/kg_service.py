@@ -19,7 +19,13 @@ async def get_kg(db: AsyncSession, doc_id: str, owner_id: str) -> dict:
     kp = _kg_path(doc_id)
     if not kp.exists():
         raise ValueError("4043:KG数据不存在")
-    return json.loads(kp.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(kp.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+        raise ValueError("5004:KG数据已损坏") from exc
+    if not isinstance(data, dict):
+        raise ValueError("5004:KG数据已损坏")
+    return data
 
 async def apply_kg_operations(db: AsyncSession, doc_id: str, owner_id: str, operations: list[dict]) -> dict:
     result = await db.execute(select(Document).where(Document.doc_id == doc_id, Document.owner_id == owner_id))
