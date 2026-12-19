@@ -146,7 +146,7 @@ async def _process_one(
             page_idx=page_idx,
             bbox=bbox,
             img_path="",
-            origin_relpath=block.get("img_path") or "",
+            origin_relpath=_as_path_text(block.get("img_path")),
             caption_raw=caption_raw,
             caption_source=caption_source,
             status="missing_asset",
@@ -158,7 +158,7 @@ async def _process_one(
         _write_meta(doc_id, image_id, meta)
         return meta
 
-    origin_relpath = asset.origin_relpath or (block.get("img_path") or "")
+    origin_relpath = asset.origin_relpath or _as_path_text(block.get("img_path"))
     img_path_rel = _relative_media_path(doc_id, image_id, asset.ext)
 
     if image_asset_service.is_too_small(asset.width, asset.height):
@@ -345,15 +345,21 @@ def attach_to_kg(kg: dict, metas: list[dict], doc_id: str | None = None, origina
     - label 优先级：caption_raw → 第{page+1}页图片#{seq} → image_id
     - HAS_IMAGE 确定性 id：image_edge_{doc8}_{seq4}
     """
-    kg = kg or {}
+    kg = kg if isinstance(kg, dict) else {}
     if not doc_id:
-        doc_id = kg.get("doc_id") or (metas[0].get("doc_id") if metas else "")
+        doc_id = kg.get("doc_id") or next(
+            (m.get("doc_id") for m in metas if isinstance(m, dict) and m.get("doc_id")), ""
+        )
+    raw_nodes = kg.get("nodes") if isinstance(kg.get("nodes"), list) else []
+    raw_edges = kg.get("edges") if isinstance(kg.get("edges"), list) else []
+    kg["nodes"] = [n for n in raw_nodes if isinstance(n, dict)]
+    kg["edges"] = [e for e in raw_edges if isinstance(e, dict)]
     kg = media_store.ensure_document_node(kg, doc_id, original_name)
     doc_node_id = media_store.find_document_node_id(kg, doc_id) or f"doc_{media_store.doc8(doc_id)}"
     doc8 = media_store.doc8(doc_id)
 
-    nodes = kg.get("nodes") or []
-    edges = kg.get("edges") or []
+    nodes = kg["nodes"]
+    edges = kg["edges"]
 
     # 清理旧 IMAGE 节点与关联边（幂等重建）
     old_image_ids = {n.get("id") for n in nodes if n.get("type") == "IMAGE"}
@@ -372,7 +378,7 @@ def attach_to_kg(kg: dict, metas: list[dict], doc_id: str | None = None, origina
     existing_edge_ids = {e.get("id") for e in edges}
 
     for seq, meta in enumerate(metas):
-        if not meta:
+        if not isinstance(meta, dict) or not meta:
             continue
         status = meta.get("status")
         final_text = (meta.get("final_text") or "").strip()
@@ -386,8 +392,9 @@ def attach_to_kg(kg: dict, metas: list[dict], doc_id: str | None = None, origina
             node_id = f"image_{doc8}_{seq:04d}_{uuid.uuid4().hex[:6]}"
         existing_node_ids.add(node_id)
 
-        route_decision = (meta.get("route") or {}).get("decision") or ""
-        image_kind = (meta.get("route") or {}).get("image_kind") or ""
+        route_block = meta.get("route") if isinstance(meta.get("route"), dict) else {}
+        route_decision = route_block.get("decision") or ""
+        image_kind = route_block.get("image_kind") or ""
         summary = final_text[:200]
         node = {
             "id": node_id,
@@ -433,7 +440,9 @@ def load_all_metas(doc_id: str) -> list[dict]:
     metas: list[dict] = []
     for path in sorted(dir_path.glob("*.meta.json")):
         try:
-            metas.append(json.loads(path.read_text(encoding="utf-8")))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                metas.append(data)
         except Exception:
             continue
     return metas
