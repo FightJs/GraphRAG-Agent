@@ -146,7 +146,7 @@ async def _process_one(
             page_idx=page_idx,
             bbox=bbox,
             img_path="",
-            origin_relpath=block.get("img_path") or "",
+            origin_relpath=_as_path_text(block.get("img_path")),
             caption_raw=caption_raw,
             caption_source=caption_source,
             status="missing_asset",
@@ -158,7 +158,7 @@ async def _process_one(
         _write_meta(doc_id, image_id, meta)
         return meta
 
-    origin_relpath = asset.origin_relpath or (block.get("img_path") or "")
+    origin_relpath = asset.origin_relpath or _as_path_text(block.get("img_path"))
     img_path_rel = _relative_media_path(doc_id, image_id, asset.ext)
 
     if image_asset_service.is_too_small(asset.width, asset.height):
@@ -328,8 +328,16 @@ async def process_images(
     return await process_all(doc_id, content_list, vlm_key=vlm_key, zip_bytes=zip_bytes)
 
 
+def _seq_from_image_id(image_id: str | None, fallback: int) -> int:
+    if isinstance(image_id, str) and "_" in image_id:
+        tail = image_id.rsplit("_", 1)[-1]
+        if tail.isdigit():
+            return int(tail)
+    return fallback
+
+
 def image_node_label(meta: dict, seq: int) -> str:
-    caption = (meta.get("caption_raw") or "").strip()
+    caption = _as_path_text(meta.get("caption_raw"))
     if caption:
         return caption
     page_idx = meta.get("page_idx")
@@ -371,7 +379,7 @@ def attach_to_kg(kg: dict, metas: list[dict], doc_id: str | None = None, origina
     existing_node_ids = {n.get("id") for n in nodes}
     existing_edge_ids = {e.get("id") for e in edges}
 
-    for seq, meta in enumerate(metas):
+    for idx, meta in enumerate(metas):
         if not meta:
             continue
         status = meta.get("status")
@@ -380,7 +388,9 @@ def attach_to_kg(kg: dict, metas: list[dict], doc_id: str | None = None, origina
             continue
         if status == "skipped" and not final_text:
             continue
-        image_id = meta.get("image_id") or f"img_{doc8}_{seq:04d}"
+        raw_image_id = meta.get("image_id")
+        seq = _seq_from_image_id(raw_image_id, idx)
+        image_id = raw_image_id or f"img_{doc8}_{seq:04d}"
         node_id = f"image_{doc8}_{seq:04d}"
         if node_id in existing_node_ids:
             node_id = f"image_{doc8}_{seq:04d}_{uuid.uuid4().hex[:6]}"
