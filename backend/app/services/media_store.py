@@ -58,6 +58,8 @@ def _load_table_brief(doc_id: str, table_id: str) -> str:
         rec = json.loads(p.read_text(encoding="utf-8"))
     except Exception:
         return ""
+    if not isinstance(rec, dict):
+        return ""
     summary = rec.get("summary") or rec.get("llm_summary") or ""
     headers = rec.get("headers") or []
     rows = rec.get("rows") or []
@@ -81,6 +83,8 @@ def _load_image_brief(doc_id: str, image_id: str) -> str:
     try:
         meta = json.loads(p.read_text(encoding="utf-8"))
     except Exception:
+        return f"[图片 {image_id}]"
+    if not isinstance(meta, dict):
         return f"[图片 {image_id}]"
     final = meta.get("final_text") or meta.get("ocr_text") or meta.get("description") or meta.get("caption") or ""
     caption = meta.get("caption") or ""
@@ -122,11 +126,17 @@ def ensure_document_node(kg: dict, doc_id: str, original_name: str = "") -> dict
     """保证 KG 中存在 DOCUMENT 根节点，返回 kg。"""
     if not isinstance(kg, dict):
         kg = {"doc_id": doc_id, "nodes": [], "edges": [], "meta": {}}
-    nodes = kg.setdefault("nodes", [])
-    kg.setdefault("edges", [])
-    kg.setdefault("meta", {})
+    if not isinstance(kg.get("nodes"), list):
+        kg["nodes"] = []
+    if not isinstance(kg.get("edges"), list):
+        kg["edges"] = []
+    if not isinstance(kg.get("meta"), dict):
+        kg["meta"] = {}
+    nodes = kg["nodes"]
     doc_node_id = f"doc_{doc8(doc_id)}"
     for node in nodes:
+        if not isinstance(node, dict):
+            continue
         if node.get("type") == "DOCUMENT" or node.get("id") == doc_node_id:
             return kg
     nodes.insert(
@@ -145,8 +155,12 @@ def ensure_document_node(kg: dict, doc_id: str, original_name: str = "") -> dict
 
 
 def find_document_node_id(kg: dict, doc_id: str) -> str | None:
+    if not isinstance(kg, dict):
+        return None
     doc_node_id = f"doc_{doc8(doc_id)}"
     for node in kg.get("nodes") or []:
+        if not isinstance(node, dict):
+            continue
         if node.get("type") == "DOCUMENT" or node.get("id") == doc_node_id:
             return node.get("id") or doc_node_id
     return None
