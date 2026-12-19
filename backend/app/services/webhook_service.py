@@ -4,14 +4,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.models.db_models import Webhook, WebhookDelivery
 
+def _dedupe_events(events: list[str]) -> list[str]:
+    return list(dict.fromkeys(events))
+
+
 async def create_webhook(db: AsyncSession, owner_id: str, url: str, events: list[str], secret: str | None = None) -> Webhook:
+    normalized_secret = secret if secret else None
     wh = Webhook(
         webhook_id=str(uuid.uuid4()),
         owner_id=owner_id,
         url=url,
-        events_json=json.dumps(events),
-        secret_plain=secret,
-        secret_hash=hashlib.sha256(secret.encode()).hexdigest() if secret else None,
+        events_json=json.dumps(_dedupe_events(events)),
+        secret_plain=normalized_secret,
+        secret_hash=hashlib.sha256(normalized_secret.encode()).hexdigest() if normalized_secret else None,
     )
     db.add(wh)
     await db.commit()
@@ -39,10 +44,11 @@ async def update_webhook(db: AsyncSession, webhook_id: str, owner_id: str, *, ur
     if url is not None:
         wh.url = url
     if events is not None:
-        wh.events_json = json.dumps(events)
+        wh.events_json = json.dumps(_dedupe_events(events))
     if secret is not None:
-        wh.secret_plain = secret
-        wh.secret_hash = hashlib.sha256(secret.encode()).hexdigest() if secret else None
+        normalized_secret = secret if secret else None
+        wh.secret_plain = normalized_secret
+        wh.secret_hash = hashlib.sha256(normalized_secret.encode()).hexdigest() if normalized_secret else None
     if is_active is not None:
         wh.is_active = is_active
     await db.commit()
