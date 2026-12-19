@@ -401,7 +401,8 @@ def load_table(doc_id: str, table_id: str) -> dict | None:
     if not path.exists():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
     except Exception:
         return None
 
@@ -537,7 +538,11 @@ async def summarize(record: dict, api_key: str | None) -> dict:
         record["key_entities"] = []
         return record
 
-    md = record.get("md_source") or _sample_md_for_prompt(record)
+    rows = record.get("rows") or []
+    if len(rows) > settings.TABLE_MAX_ROWS_FOR_FULL_PROMPT or not record.get("md_source"):
+        md = _sample_md_for_prompt(record)
+    else:
+        md = record["md_source"]
     if len(md) > 6000:
         md = md[:6000]
     parts = []
@@ -560,16 +565,26 @@ async def summarize(record: dict, api_key: str | None) -> dict:
             response_format_json=True,
         )
         data = json.loads(content)
+        if not isinstance(data, dict):
+            raise ValueError("non-dict summary response")
         summary = str(data.get("summary") or "").strip()
-        key_entities = [str(x) for x in (data.get("key_entities") or []) if str(x).strip()][:12]
+        raw_entities = data.get("key_entities")
+        if isinstance(raw_entities, list):
+            key_entities = [str(x).strip() for x in raw_entities if x is not None and str(x).strip()][:12]
+        elif isinstance(raw_entities, str) and raw_entities.strip():
+            key_entities = [raw_entities.strip()]
+        else:
+            key_entities = []
         if not summary:
             raise ValueError("empty summary")
         record["summary"] = summary
         record["key_entities"] = key_entities
         record["summary_status"] = "ok"
-        hints = [str(x) for x in (data.get("answer_hints") or []) if str(x).strip()]
-        if hints:
-            record.setdefault("parse_meta", {})["answer_hints"] = hints
+        raw_hints = data.get("answer_hints")
+        if isinstance(raw_hints, list):
+            hints = [str(x).strip() for x in raw_hints if x is not None and str(x).strip()]
+            if hints:
+                record.setdefault("parse_meta", {})["answer_hints"] = hints
     except Exception as exc:  # noqa: BLE001
         logger.warning("table summarize failed for %s: %s", record.get("table_id"), exc)
         record["summary"] = ""
