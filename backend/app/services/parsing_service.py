@@ -47,14 +47,17 @@ def _extract_docx(file_path: str) -> tuple[str, int]:
 
 def _extract_xlsx(file_path: str) -> tuple[str, int]:
     wb = load_workbook(file_path, data_only=True, read_only=True)
-    lines = []
-    for sheet in wb.worksheets:
-        lines.append(f"# 表: {sheet.title}")
-        for row in sheet.iter_rows(values_only=True):
-            cells = [str(c) for c in row if c is not None]
-            if cells:
-                lines.append(" | ".join(cells))
-    return "\n".join(lines), len(wb.worksheets)
+    try:
+        lines = []
+        for sheet in wb.worksheets:
+            lines.append(f"# 表: {sheet.title}")
+            for row in sheet.iter_rows(values_only=True):
+                cells = [str(c) for c in row if c is not None]
+                if cells:
+                    lines.append(" | ".join(cells))
+        return "\n".join(lines), len(wb.worksheets)
+    finally:
+        wb.close()
 
 
 def _extract_pptx(file_path: str) -> tuple[str, int]:
@@ -475,8 +478,10 @@ def plain_text_to_chunks(
 
 def normalize_chunks(raw: list) -> list[dict]:
     """兼容旧版 list[str] 与新版 list[dict] 分块文件；补 media_refs 等默认值"""
+    if not isinstance(raw, (list, tuple)):
+        return []
     result: list[dict] = []
-    for i, item in enumerate(raw or []):
+    for i, item in enumerate(raw):
         if isinstance(item, str):
             result.append(
                 {
@@ -491,15 +496,18 @@ def normalize_chunks(raw: list) -> list[dict]:
             )
         elif isinstance(item, dict):
             text = item.get("text") or item.get("content") or ""
+            media_refs = item.get("media_refs") or extract_media_refs(text)
+            raw_idx = item.get("chunk_index")
+            chunk_index = i if raw_idx is None or isinstance(raw_idx, bool) else raw_idx
             result.append(
                 {
                     "text": text,
                     "page_idx": item.get("page_idx"),
                     "section": item.get("section"),
-                    "chunk_index": item.get("chunk_index", i),
-                    "media_refs": item.get("media_refs") or extract_media_refs(text),
+                    "chunk_index": chunk_index,
+                    "media_refs": media_refs,
                     "content_type": item.get("content_type") or "text",
-                    "media_mode": item.get("media_mode") or ("enhanced" if item.get("media_refs") else "legacy"),
+                    "media_mode": item.get("media_mode") or ("enhanced" if media_refs else "legacy"),
                 }
             )
     return result
