@@ -88,16 +88,18 @@ async def start_index_task(db: AsyncSession, doc_id: str, owner_id: str) -> Inde
     await db.commit()
     await db.refresh(task)
     _cancelled_tasks.discard(task.task_id)
+    _active_tasks.add(task.task_id)
     asyncio.create_task(_run_pipeline(doc_id, task.task_id, doc.original_name, doc.file_path, doc.file_format, owner_id))
     return task
 
 _cancelled_tasks: set[str] = set()
+_active_tasks: set[str] = set()
 
 def _is_cancelled(task_id: str) -> bool:
     return task_id in _cancelled_tasks
 
 async def cancel_task(db: AsyncSession, task_id: str, owner_id: str) -> dict:
-    """请求取消索引任务：打标记，pipeline 在阶段边界自行中止。"""
+    """请求取消索引任务：活跃任务打标记等待阶段边界中止，失活/孤立任务立即落库取消。"""
     result = await db.execute(
         select(IndexTask).join(Document, IndexTask.doc_id == Document.doc_id).where(
             IndexTask.task_id == task_id, Document.owner_id == owner_id
@@ -108,8 +110,11 @@ async def cancel_task(db: AsyncSession, task_id: str, owner_id: str) -> dict:
         raise ValueError("4041:任务不存在")
     if task.status not in {"indexing", "pending"}:
         raise ValueError("4003:任务已结束，无法取消")
-    _cancelled_tasks.add(task_id)
-    return {"task_id": task_id, "status": "cancelling"}
+    if task_id in _active_tasks:
+        _cancelled_tasks.add(task_id)
+        return {"task_id": task_id, "status": "cancelling"}
+    await _finalize_cancel(db, task.doc_id, task_id)
+    return {"task_id": task_id, "status": "cancelled"}
 
 async def _finalize_cancel(db: AsyncSession, doc_id: str, task_id: str, owner_id: str | None = None, filename: str | None = None):
     _cancelled_tasks.discard(task_id)
@@ -215,6 +220,14 @@ async def _run_pipeline(doc_id: str, task_id: str, original_name: str, file_path
 
     parse 阶段内部完成 media（表格 JSON / 图片落盘）；markdown/chunk 使用占位符。
     """
+    _active_tasks.add(task_id)
+    try:
+        await _run_pipeline_body(doc_id, task_id, original_name, file_path, file_format, owner_id)
+    finally:
+        _active_tasks.discard(task_id)
+
+
+async def _run_pipeline_body(doc_id: str, task_id: str, original_name: str, file_path: str, file_format: str, owner_id: str):
     from app.database import AsyncSessionLocal
     async with AsyncSessionLocal() as db:
         try:
@@ -405,6 +418,10 @@ async def _run_pipeline(doc_id: str, task_id: str, original_name: str, file_path
                 return
         except Exception as e:
             await _fail_task(db, doc_id, task_id, f"索引处理失败: {e}", owner_id=owner_id, filename=original_name)
+            return
+
+        if _is_cancelled(task_id):
+            await _finalize_cancel(db, doc_id, task_id, owner_id=owner_id, filename=original_name)
             return
 
         # 更新 Document

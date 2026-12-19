@@ -45,9 +45,18 @@ async def cancel_index_task(task_id: str, user: User = Depends(get_current_user)
     try:
         result = await index_service.cancel_task(db, task_id, user.user_id)
     except ValueError as e:
-        code, msg = str(e).split(":", 1)
-        raise HTTPException(400 if code != "4041" else 404, {"code": int(code), "msg": msg})
+        code, msg = _parse_value_error(e, default_code=4003)
+        raise HTTPException(404 if code == 4041 else 400, {"code": code, "msg": msg})
     return Resp.ok(result)
+
+
+def _parse_value_error(exc: ValueError, default_code: int = 4001) -> tuple[int, str]:
+    text = str(exc)
+    if ":" in text:
+        prefix, msg = text.split(":", 1)
+        if prefix.isdigit():
+            return int(prefix), msg
+    return default_code, text
 
 def _task_dict(task) -> dict:
     return {
