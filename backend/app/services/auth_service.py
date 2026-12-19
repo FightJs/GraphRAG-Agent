@@ -25,11 +25,11 @@ def create_refresh_token(user_id: str) -> str:
     return jwt.encode({"sub": user_id, "exp": exp, "type": "refresh"}, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 async def register_user(db: AsyncSession, username: str, email: str, password: str) -> User:
-    result = await db.execute(select(User).where((User.email == email) | (User.username == username)))
-    existing = result.scalar_one_or_none()
-    if existing:
-        if existing.email == email.lower():
-            raise ValueError("4092:该邮箱已被注册")
+    email_result = await db.execute(select(User).where(User.email == email).limit(1))
+    if email_result.scalar_one_or_none():
+        raise ValueError("4092:该邮箱已被注册")
+    user_result = await db.execute(select(User).where(User.username == username).limit(1))
+    if user_result.scalar_one_or_none():
         raise ValueError("4092:该用户名已被使用")
     user = User(
         user_id=str(uuid.uuid4()),
