@@ -57,22 +57,36 @@ def _extract_xlsx(file_path: str) -> tuple[str, int]:
     return "\n".join(lines), len(wb.worksheets)
 
 
+def _extract_pptx_shape(shape, lines: list[str]) -> None:
+    if getattr(shape, "has_text_frame", False):
+        text = shape.text_frame.text.strip()
+        if text:
+            lines.append(text)
+    if getattr(shape, "has_table", False):
+        for row in shape.table.rows:
+            cells = [cell.text.strip() for cell in row.cells]
+            if any(cells):
+                lines.append(" | ".join(cells))
+    if hasattr(shape, "shapes"):
+        for sub in shape.shapes:
+            _extract_pptx_shape(sub, lines)
+
+
 def _extract_pptx(file_path: str) -> tuple[str, int]:
     prs = Presentation(file_path)
-    lines = []
+    lines: list[str] = []
     for i, slide in enumerate(prs.slides, 1):
         lines.append(f"# 幻灯片 {i}")
         for shape in slide.shapes:
-            if shape.has_text_frame:
-                text = shape.text_frame.text.strip()
-                if text:
-                    lines.append(text)
+            _extract_pptx_shape(shape, lines)
     return "\n".join(lines), len(prs.slides)
 
 
 def _extract_html(file_path: str) -> tuple[str, int]:
     html = Path(file_path).read_text(encoding="utf-8", errors="ignore")
     soup = BeautifulSoup(html, "html.parser")
+    for tag in soup(["script", "style", "noscript"]):
+        tag.decompose()
     text = soup.get_text("\n", strip=True)
     return text, max(1, text.count("\n") // 40 + 1)
 
