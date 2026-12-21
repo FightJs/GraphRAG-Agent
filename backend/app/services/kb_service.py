@@ -1,6 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
-from app.models.db_models import KnowledgeBase, Document
+from sqlalchemy import select, update
+from app.models.db_models import KnowledgeBase, Document, QARecord
 from app.schemas.kb import KBCreate, KBUpdate
 import uuid
 from datetime import datetime
@@ -43,8 +43,12 @@ async def update_kb(db: AsyncSession, kb_id: str, owner_id: str, data: KBUpdate)
 
 async def delete_kb(db: AsyncSession, kb_id: str, owner_id: str) -> int:
     kb = await get_kb(db, kb_id, owner_id)
-    result = await db.execute(select(func.count()).select_from(Document).where(Document.kb_id == kb_id))
-    doc_count = result.scalar() or 0
+    doc_ids_result = await db.execute(select(Document.doc_id).where(Document.kb_id == kb_id))
+    doc_ids = list(doc_ids_result.scalars().all())
+    doc_count = len(doc_ids)
+    if doc_ids:
+        await db.execute(update(QARecord).where(QARecord.doc_id.in_(doc_ids)).values(doc_id=None))
+    await db.execute(update(QARecord).where(QARecord.kb_id == kb_id).values(kb_id=None))
     await db.delete(kb)
     await db.commit()
     return doc_count
