@@ -126,5 +126,14 @@ class VectorStore:
         if client.has_collection(COLLECTION):
             client.delete(COLLECTION, filter=f'doc_id == "{doc_id}"')
 
+    def ping(self) -> bool:
+        client = self._connect()
+        client.has_collection(COLLECTION)
+        return True
+
 
 vector_store = VectorStore()
+
+
+def ping() -> bool:
+    return vector_store.ping()

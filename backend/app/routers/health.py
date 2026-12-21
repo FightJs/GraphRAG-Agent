@@ -48,7 +48,13 @@ async def system_status(
     # Vector store reachability (best-effort)
     vector_ok = True
     try:
-        vector_store.ping() if hasattr(vector_store, "ping") else None
+        ping_fn = getattr(vector_store, "ping", None)
+        if callable(ping_fn):
+            res = ping_fn()
+            if res is False:
+                vector_ok = False
+        else:
+            vector_ok = False
     except Exception:
         vector_ok = False
 
