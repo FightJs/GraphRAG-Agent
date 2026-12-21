@@ -185,6 +185,11 @@ async def _notify_index_result(
         logger.exception("notification/webhook dispatch failed for task %s", task_id)
 
 
+async def _doc_exists(db: AsyncSession, doc_id: str) -> bool:
+    result = await db.execute(select(Document.doc_id).where(Document.doc_id == doc_id))
+    return result.scalar_one_or_none() is not None
+
+
 async def _fail_task(db: AsyncSession, doc_id: str, task_id: str, message: str, owner_id: str | None = None, filename: str | None = None):
     result = await db.execute(select(Document).where(Document.doc_id == doc_id))
     doc = result.scalar_one_or_none()
@@ -199,7 +204,7 @@ async def _fail_task(db: AsyncSession, doc_id: str, task_id: str, message: str, 
         task.status = "failed"
         task.error_message = message
         await db.commit()
-    if owner_id:
+    if owner_id and doc is not None:
         await _notify_index_result(
             db,
             owner_id,
@@ -301,7 +306,10 @@ async def _run_pipeline(doc_id: str, task_id: str, original_name: str, file_path
             elif use_llm and not markdown_text:
                 markdown_text = plain_text
             if use_llm and markdown_text:
+                if not await _doc_exists(db, doc_id):
+                    return
                 md_path = Path(settings.CHUNKS_DIR) / f"{doc_id}.md"
+                md_path.parent.mkdir(parents=True, exist_ok=True)
                 md_path.write_text(markdown_text, encoding="utf-8")
             await asyncio.sleep(random.uniform(0.1, 0.3))
             if not await _advance_stage(db, task_id, 1):
@@ -327,6 +335,8 @@ async def _run_pipeline(doc_id: str, task_id: str, original_name: str, file_path
                         chunk_size=settings.MINERU_CHUNK_MAX_CHARS,
                         overlap=settings.MINERU_CHUNK_OVERLAP,
                     )
+                if not await _doc_exists(db, doc_id):
+                    return
                 _chunks_path(doc_id).parent.mkdir(parents=True, exist_ok=True)
                 _chunks_path(doc_id).write_text(json.dumps(chunks, ensure_ascii=False), encoding="utf-8")
             else:
@@ -342,6 +352,8 @@ async def _run_pipeline(doc_id: str, task_id: str, original_name: str, file_path
                     {"text": mock_text, "page_idx": 0, "chunk_index": 0, "media_refs": []},
                     {"text": f"{original_name} 补充说明：具备 3 年以上后端开发经验。", "page_idx": 1, "chunk_index": 1, "media_refs": []},
                 ]
+                if not await _doc_exists(db, doc_id):
+                    return
                 _chunks_path(doc_id).parent.mkdir(parents=True, exist_ok=True)
                 _chunks_path(doc_id).write_text(json.dumps(chunks, ensure_ascii=False), encoding="utf-8")
             if not await _advance_stage(db, task_id, 2):
@@ -375,6 +387,9 @@ async def _run_pipeline(doc_id: str, task_id: str, original_name: str, file_path
                     if table_records or image_metas or content_list:
                         kg = media_store.ensure_document_node(kg, doc_id, original_name)
 
+            if not await _doc_exists(db, doc_id):
+                return
+            _kg_path(doc_id).parent.mkdir(parents=True, exist_ok=True)
             _kg_path(doc_id).write_text(json.dumps(kg, ensure_ascii=False, indent=2), encoding="utf-8")
             if not await _advance_stage(db, task_id, 3):
                 if _is_cancelled(task_id):
@@ -407,18 +422,18 @@ async def _run_pipeline(doc_id: str, task_id: str, original_name: str, file_path
             await _fail_task(db, doc_id, task_id, f"索引处理失败: {e}", owner_id=owner_id, filename=original_name)
             return
 
-        # 更新 Document
+        # 更新 Document（若文档已被删除则直接退出，不发送虚假通知）
         result2 = await db.execute(select(Document).where(Document.doc_id == doc_id))
         doc = result2.scalar_one_or_none()
-        node_count = 0
-        if doc:
-            doc.status = "indexed"
-            doc.node_count = len(kg["nodes"])
-            doc.edge_count = len(kg["edges"])
-            node_count = doc.node_count
-            if page_count:
-                doc.page_count = page_count
-            await db.commit()
+        if doc is None:
+            return
+        doc.status = "indexed"
+        doc.node_count = len(kg["nodes"])
+        doc.edge_count = len(kg["edges"])
+        node_count = doc.node_count
+        if page_count:
+            doc.page_count = page_count
+        await db.commit()
         # 更新 Task
         result3 = await db.execute(select(IndexTask).where(IndexTask.task_id == task_id))
         task = result3.scalar_one_or_none()

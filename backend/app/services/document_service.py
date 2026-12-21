@@ -2,9 +2,9 @@ import os, uuid, shutil
 from pathlib import Path
 from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, update
 from app.config import settings
-from app.models.db_models import Document
+from app.models.db_models import Document, QARecord
 
 ALLOWED_EXTS = {".pdf", ".docx", ".xlsx", ".pptx", ".txt", ".md", ".html", ".csv"}
 MAX_FILE_SIZE = 200 * 1024 * 1024  # 200MB
@@ -67,5 +67,6 @@ async def delete_doc(db: AsyncSession, doc_id: str, owner_id: str) -> None:
     chunks_file = Path(settings.CHUNKS_DIR) / f"{doc_id}.json"
     if chunks_file.exists():
         chunks_file.unlink()
+    await db.execute(update(QARecord).where(QARecord.doc_id == doc_id).values(doc_id=None))
     await db.delete(doc)
     await db.commit()
