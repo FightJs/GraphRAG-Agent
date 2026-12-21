@@ -48,9 +48,13 @@ def _load_chunks(doc_id: str) -> list[dict]:
         return []
 
 def _tokenize(text: str) -> list[str]:
-    tokens = re.findall(r"[a-zA-Z0-9]+", text)
-    cn = re.sub(r"[a-zA-Z0-9\s]", "", text)
-    tokens += [cn[i:i + 2] for i in range(len(cn) - 1)]
+    if not text:
+        return []
+    lowered = str(text).lower()
+    tokens = re.findall(r"[a-z0-9]+", lowered)
+    for segment in re.findall(r"[\u4e00-\u9fff\u3400-\u4dbf]+", lowered):
+        if len(segment) >= 2:
+            tokens.extend(segment[i:i + 2] for i in range(len(segment) - 1))
     return [t for t in tokens if len(t) >= 2]
 
 def _normalize_mode(mode: str | None, kg: dict | None = None) -> str:
@@ -65,15 +69,18 @@ def _normalize_mode(mode: str | None, kg: dict | None = None) -> str:
 
 def _retrieve_chunks(question: str, chunks: list[dict], top_k: int = 5) -> list[dict]:
     """轻量关键词检索：无向量嵌入接口时的实用替代方案"""
-    if not chunks:
+    if not chunks or top_k <= 0:
+        return []
+    valid_chunks = [c for c in chunks if isinstance(c, dict) and isinstance(c.get("text"), str)]
+    if not valid_chunks:
         return []
     tokens = _tokenize(question)
     if not tokens:
-        return chunks[:top_k]
-    scored = [(sum(c["text"].count(t) for t in tokens), c) for c in chunks]
+        return valid_chunks[:top_k]
+    scored = [(sum(c["text"].lower().count(t) for t in tokens), c) for c in valid_chunks]
     scored.sort(key=lambda x: x[0], reverse=True)
     picked = [c for score, c in scored if score > 0][:top_k]
-    return picked or chunks[:top_k]
+    return picked or valid_chunks[:top_k]
 
 def _page_number(chunk: dict) -> int:
     page_idx = chunk.get("page_idx")
@@ -132,7 +139,7 @@ def _select_kg_for_question(kg: dict, question: str, max_nodes: int = 50, max_ed
     if not seed_ids:
         q_tokens = [t for t in _tokenize(question) if len(t) >= 2]
         for n in nodes:
-            blob = _node_text_blob(n)
+            blob = _node_text_blob(n).lower()
             if any(t in blob for t in q_tokens):
                 seed_ids.add(n["id"])
     if not seed_ids:
@@ -303,7 +310,7 @@ async def _agentic_retrieve(
                 "text": c.get("text") or "",
                 "page_idx": c.get("page_idx") or 0,
                 "media_refs": c.get("media_refs") or [],
-                "score": float(max(0, sum(c.get("text", "").count(t) for t in _tokenize(sq)))),
+                "score": float(max(0, sum((c.get("text") or "").lower().count(t) for t in _tokenize(sq)))),
                 "source": "keyword",
                 "_rank": i,
             })
