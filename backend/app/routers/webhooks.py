@@ -57,9 +57,15 @@ async def update_webhook(webhook_id: str, body: WebhookUpdate, user: User = Depe
     return Resp.ok(_wh_dict(wh))
 
 @router.get("/{webhook_id}/deliveries")
-async def list_deliveries(webhook_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def list_deliveries(
+    webhook_id: str,
+    limit: int = 20,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    limit = max(1, min(limit, 100))
     try:
-        deliveries = await webhook_service.list_deliveries(db, webhook_id, user.user_id)
+        deliveries = await webhook_service.list_deliveries(db, webhook_id, user.user_id, limit=limit)
     except ValueError as e:
         raise HTTPException(404, {"code": 4044, "msg": str(e).split(":", 1)[-1]})
     return Resp.ok([_delivery_dict(d) for d in deliveries])
@@ -75,6 +81,6 @@ def _delivery_dict(d) -> dict:
 def _wh_dict(wh) -> dict:
     return {
         "webhook_id": wh.webhook_id, "url": wh.url,
-        "events": json.loads(wh.events_json), "is_active": wh.is_active,
+        "events": webhook_service.parse_events_json(wh.events_json), "is_active": wh.is_active,
         "created_at": wh.created_at.isoformat() + "Z",
     }
