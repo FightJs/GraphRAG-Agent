@@ -71,6 +71,8 @@ async def change_password_route(body: dict, user: User = Depends(get_current_use
     new = body.get("new_password") or ""
     if len(new) < 8:
         raise HTTPException(400, {"code": 4001, "msg": "新密码至少8位"})
+    if len(new.encode("utf-8")) > 72:
+        raise HTTPException(400, {"code": 4001, "msg": "新密码长度不能超过72字节"})
     try:
         await change_password(db, user.user_id, current, new)
     except ValueError as e:
