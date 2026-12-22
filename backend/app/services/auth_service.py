@@ -7,8 +7,14 @@ from app.config import settings
 from app.models.db_models import User
 import uuid
 
+MAX_PASSWORD_BYTES = 72
+
+
 def hash_password(p: str) -> str:
-    return bcrypt.hashpw(p.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    encoded = p.encode("utf-8")
+    if len(encoded) > MAX_PASSWORD_BYTES:
+        raise ValueError("4001:密码长度不能超过72字节")
+    return bcrypt.hashpw(encoded, bcrypt.gensalt()).decode("utf-8")
 
 def verify_password(plain: str, hashed: str) -> bool:
     try:
@@ -69,6 +75,8 @@ async def change_password(db: AsyncSession, user_id: str, current_password: str,
         raise ValueError("4011:用户不存在")
     if not verify_password(current_password, user.password_hash):
         raise ValueError("4011:当前密码错误")
+    if len(new_password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise ValueError("4001:密码长度不能超过72字节")
     user.password_hash = hash_password(new_password)
     await db.commit()
     await db.refresh(user)

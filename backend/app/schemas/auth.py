@@ -27,6 +27,8 @@ class RegisterRequest(BaseModel):
     def password_ok(cls, v: str) -> str:
         if len(v) < 8:
             raise ValueError("密码最少8位")
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("密码UTF-8字节长度不能超过72字节")
         if not re.search(r"[A-Z]", v):
             raise ValueError("密码须含大写字母")
         if not re.search(r"[a-z]", v):
