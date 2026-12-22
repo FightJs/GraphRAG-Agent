@@ -2,10 +2,32 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from pathlib import Path
 
 from app.config import settings
+
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _validate_media_id(media_id: str, kind: str = "media") -> str:
+    if not isinstance(media_id, str) or not media_id or media_id in (".", "..") or not _SAFE_ID_RE.fullmatch(media_id):
+        raise ValueError(f"非法的 {kind} ID: {media_id!r}")
+    return media_id
+
+
+def _safe_media_path(base_dir: Path, filename: str) -> Path | None:
+    if not filename or "/" in filename or "\\" in filename or ".." in Path(filename).parts:
+        return None
+    try:
+        resolved_base = base_dir.resolve()
+        resolved = (resolved_base / filename).resolve()
+    except OSError:
+        return None
+    if resolved.parent != resolved_base:
+        return None
+    return resolved
 
 
 def doc8(doc_id: str) -> str:
@@ -25,16 +47,33 @@ def images_dir(doc_id: str) -> Path:
 
 
 def table_json_path(doc_id: str, table_id: str) -> Path:
-    return tables_dir(doc_id) / f"{table_id}.json"
+    safe_id = _validate_media_id(table_id, "table")
+    base = tables_dir(doc_id)
+    path = _safe_media_path(base, f"{safe_id}.json")
+    if path is None:
+        raise ValueError(f"非法的 table 路径: {table_id!r}")
+    return path
 
 
 def image_path(doc_id: str, image_id: str, ext: str) -> Path:
+    safe_id = _validate_media_id(image_id, "image")
     ext = (ext or ".png").lstrip(".") or "png"
-    return images_dir(doc_id) / f"{image_id}.{ext}"
+    if not re.fullmatch(r"[A-Za-z0-9]+", ext):
+        raise ValueError(f"非法的 image 扩展名: {ext!r}")
+    base = images_dir(doc_id)
+    path = _safe_media_path(base, f"{safe_id}.{ext}")
+    if path is None:
+        raise ValueError(f"非法的 image 路径: {image_id!r}")
+    return path
 
 
 def image_meta_path(doc_id: str, image_id: str) -> Path:
-    return images_dir(doc_id) / f"{image_id}.meta.json"
+    safe_id = _validate_media_id(image_id, "image")
+    base = images_dir(doc_id)
+    path = _safe_media_path(base, f"{safe_id}.meta.json")
+    if path is None:
+        raise ValueError(f"非法的 image meta 路径: {image_id!r}")
+    return path
 
 
 def manifest_path(doc_id: str) -> Path:
@@ -51,7 +90,10 @@ def write_manifest(doc_id: str, tables: list[str], images: list[str]) -> None:
 
 
 def _load_table_brief(doc_id: str, table_id: str) -> str:
-    p = table_json_path(doc_id, table_id)
+    try:
+        p = table_json_path(doc_id, table_id)
+    except ValueError:
+        return ""
     if not p.exists():
         return ""
     try:
@@ -75,7 +117,10 @@ def _load_table_brief(doc_id: str, table_id: str) -> str:
 
 
 def _load_image_brief(doc_id: str, image_id: str) -> str:
-    p = image_meta_path(doc_id, image_id)
+    try:
+        p = image_meta_path(doc_id, image_id)
+    except ValueError:
+        return f"[图片 {image_id}]"
     if not p.exists():
         return f"[图片 {image_id}]"
     try:
