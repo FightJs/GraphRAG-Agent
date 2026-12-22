@@ -1,8 +1,23 @@
-import json, uuid, hmac, hashlib
+import asyncio, json, uuid, hmac, hashlib
 from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.models.db_models import Webhook, WebhookDelivery
+
+_PENDING_TASKS: set[asyncio.Task] = set()
+
+
+def parse_events_json(raw: str | None) -> list[str]:
+    """安全解析 Webhook events_json，损坏或非列表时回退为空列表。"""
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [str(e) for e in data]
 
 async def create_webhook(db: AsyncSession, owner_id: str, url: str, events: list[str], secret: str | None = None) -> Webhook:
     wh = Webhook(
@@ -65,7 +80,7 @@ async def dispatch_event(db: AsyncSession, owner_id: str, event: str, data: dict
     webhooks = list(result.scalars().all())
     payload = {"event": event, "timestamp": datetime.utcnow().isoformat() + "Z", "data": data}
     for wh in webhooks:
-        events = json.loads(wh.events_json)
+        events = parse_events_json(wh.events_json)
         if event not in events:
             continue
         delivery = WebhookDelivery(
@@ -76,9 +91,10 @@ async def dispatch_event(db: AsyncSession, owner_id: str, event: str, data: dict
         )
         db.add(delivery)
         await db.commit()
-        # 异步发送（不阻塞）
-        import asyncio
-        asyncio.create_task(_send(wh.url, payload, wh.secret_plain, delivery.delivery_id))
+        # 异步发送（不阻塞，并持有任务引用避免被提前回收）
+        task = asyncio.create_task(_send(wh.url, payload, wh.secret_plain, delivery.delivery_id))
+        _PENDING_TASKS.add(task)
+        task.add_done_callback(_PENDING_TASKS.discard)
 
 async def _send(url: str, payload: dict, secret: str | None, delivery_id: str):
     import httpx
