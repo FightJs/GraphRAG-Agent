@@ -13,14 +13,22 @@ router = APIRouter(tags=["qa"])
 @router.post("/api/v1/qa/query")
 async def query(body: QARequest, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     mode = body.options.retrieval_mode
+    max_tokens = body.options.max_tokens
+    temperature = body.options.temperature
     if body.stream:
         return StreamingResponse(
-            qa_service.qa_stream(db, body.doc_id, body.question, user.user_id, mode),
+            qa_service.qa_stream(
+                db, body.doc_id, body.question, user.user_id, mode,
+                max_tokens=max_tokens, temperature=temperature,
+            ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
     try:
-        result = await qa_service.qa_sync(db, body.doc_id, body.question, user.user_id, mode)
+        result = await qa_service.qa_sync(
+            db, body.doc_id, body.question, user.user_id, mode,
+            max_tokens=max_tokens, temperature=temperature,
+        )
     except ValueError as e:
         code, msg = str(e).split(":", 1)
         raise HTTPException(400, {"code": int(code), "msg": msg})
@@ -31,15 +39,23 @@ async def kb_query(body: KBQARequest, user: User = Depends(get_current_user), db
     if len(body.doc_ids) > 10:
         raise HTTPException(400, {"code": 4007, "msg": "最多同时选10份文档参与联合检索"})
     mode = body.options.retrieval_mode
+    max_tokens = body.options.max_tokens
+    temperature = body.options.temperature
     if body.stream:
         return StreamingResponse(
-            qa_service.kb_qa_stream(db, body.kb_id, body.doc_ids, body.question, user.user_id, mode),
+            qa_service.kb_qa_stream(
+                db, body.kb_id, body.doc_ids, body.question, user.user_id, mode,
+                max_tokens=max_tokens, temperature=temperature,
+            ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
     # non-stream: collect SSE and return plain JSON
     full = ""
-    async for chunk in qa_service.kb_qa_stream(db, body.kb_id, body.doc_ids, body.question, user.user_id, mode):
+    async for chunk in qa_service.kb_qa_stream(
+        db, body.kb_id, body.doc_ids, body.question, user.user_id, mode,
+        max_tokens=max_tokens, temperature=temperature,
+    ):
         if chunk.startswith("event: done"):
             import json
             data_line = [l for l in chunk.split("\n") if l.startswith("data:")]
