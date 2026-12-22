@@ -16,6 +16,13 @@ def _decode(token: str) -> dict:
     except JWTError:
         raise HTTPException(status_code=401, detail={"code": 4013, "msg": "Token已过期，请刷新"})
 
+def _extract_user_id(payload: dict, code: int) -> str:
+    sub = payload.get("sub")
+    if not isinstance(sub, str) or not sub.strip():
+        raise HTTPException(status_code=401, detail={"code": code, "msg": "无效的认证凭据"})
+    return sub.strip()
+
+
 async def get_current_user(
     cred: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: AsyncSession = Depends(get_db),
@@ -23,7 +30,7 @@ async def get_current_user(
     if not cred:
         raise HTTPException(status_code=401, detail={"code": 4010, "msg": "未提供认证信息"})
     payload = _decode(cred.credentials)
-    user_id: str = payload.get("sub", "")
+    user_id = _extract_user_id(payload, 4010)
     result = await db.execute(select(User).where(User.user_id == user_id))
     user = result.scalar_one_or_none()
     if not user:
@@ -39,7 +46,7 @@ async def get_refresh_token_user(
     payload = _decode(refresh_token)
     if payload.get("type") != "refresh":
         raise HTTPException(status_code=401, detail={"code": 4012, "msg": "无效的 Refresh Token"})
-    user_id: str = payload.get("sub", "")
+    user_id = _extract_user_id(payload, 4012)
     result = await db.execute(select(User).where(User.user_id == user_id))
     user = result.scalar_one_or_none()
     if not user:
