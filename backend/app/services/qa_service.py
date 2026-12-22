@@ -251,6 +251,8 @@ def _rrf_fuse(ranked_lists: list[list[dict]], k: int = 60) -> list[dict]:
 
 def _decompose_queries(question: str, max_queries: int = 3) -> list[str]:
     """Heuristic sub-query decomposition for agentic retrieval (no LLM required)."""
+    if max_queries <= 0:
+        return []
     q = (question or "").strip()
     if not q:
         return []
@@ -341,7 +343,15 @@ def _mock_answer(question: str, kg: dict) -> str:
         return f"{name} 毕业于 **{sch}**，计算机科学专业，硕士学历。"
     return f"根据知识图谱对 **{name}** 的分析：\n\n- **核心技能**：{skill_str}\n- **工作经历**：{company['label'] if company else '详见文档'}\n- **教育背景**：{school['label'] if school else '详见文档'}\n\n如需了解更具体信息，请提出针对性问题。"
 
-async def qa_stream(db: AsyncSession, doc_id: str, question: str, user_id: str, retrieval_mode: str = "kg_only") -> AsyncGenerator[str, None]:
+async def qa_stream(
+    db: AsyncSession,
+    doc_id: str,
+    question: str,
+    user_id: str,
+    retrieval_mode: str = "kg_only",
+    max_tokens: int = 1024,
+    temperature: float = 0.0,
+) -> AsyncGenerator[str, None]:
     result = await db.execute(select(Document).where(Document.doc_id == doc_id))
     doc = result.scalar_one_or_none()
     if not doc or doc.status != "indexed":
@@ -371,7 +381,9 @@ async def qa_stream(db: AsyncSession, doc_id: str, question: str, user_id: str, 
         full_answer = ""
         usage = {"input_tokens": 0, "output_tokens": 0}
         try:
-            async for event in llm_client.chat_stream(deepseek_key, messages):
+            async for event in llm_client.chat_stream(
+                deepseek_key, messages, temperature=temperature, max_tokens=max_tokens
+            ):
                 if "delta" in event:
                     full_answer += event["delta"]
                     payload = json.dumps({"query_id": query_id, "content": event["delta"], "finish_reason": None}, ensure_ascii=False)
@@ -412,7 +424,15 @@ async def qa_stream(db: AsyncSession, doc_id: str, question: str, user_id: str, 
     }, ensure_ascii=False)
     yield f"event: done\ndata: {done_payload}\n\n"
 
-async def qa_sync(db: AsyncSession, doc_id: str, question: str, user_id: str, retrieval_mode: str = "kg_only") -> dict:
+async def qa_sync(
+    db: AsyncSession,
+    doc_id: str,
+    question: str,
+    user_id: str,
+    retrieval_mode: str = "kg_only",
+    max_tokens: int = 1024,
+    temperature: float = 0.0,
+) -> dict:
     result = await db.execute(select(Document).where(Document.doc_id == doc_id))
     doc = result.scalar_one_or_none()
     if not doc or doc.status != "indexed":
@@ -437,7 +457,9 @@ async def qa_sync(db: AsyncSession, doc_id: str, question: str, user_id: str, re
             {"role": "user", "content": f"{context}\n\n用户问题: {question}"},
         ]
         try:
-            full_answer, usage = await llm_client.chat_complete(deepseek_key, messages, temperature=0.2, max_tokens=1500)
+            full_answer, usage = await llm_client.chat_complete(
+                deepseek_key, messages, temperature=temperature, max_tokens=max_tokens
+            )
         except Exception as e:
             raise ValueError(f"5002:LLM调用失败: {e}")
         if not full_answer.strip():
@@ -465,7 +487,16 @@ async def qa_sync(db: AsyncSession, doc_id: str, question: str, user_id: str, re
             "token_usage": {"input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"], "total_tokens": usage["input_tokens"] + usage["output_tokens"]},
             "kg_nodes_used": len(kg["nodes"]), "kg_edges_used": len(kg["edges"]), "sources": sources}
 
-async def kb_qa_stream(db: AsyncSession, kb_id: str, doc_ids: list[str], question: str, user_id: str, retrieval_mode: str = "auto") -> AsyncGenerator[str, None]:
+async def kb_qa_stream(
+    db: AsyncSession,
+    kb_id: str,
+    doc_ids: list[str],
+    question: str,
+    user_id: str,
+    retrieval_mode: str = "auto",
+    max_tokens: int = 1024,
+    temperature: float = 0.0,
+) -> AsyncGenerator[str, None]:
     query_id = str(uuid.uuid4())
     deepseek_key = await key_vault_service.get_verified_secret(db, user_id, "deepseek")
 
@@ -514,7 +545,9 @@ async def kb_qa_stream(db: AsyncSession, kb_id: str, doc_ids: list[str], questio
         full_answer = ""
         usage = {"input_tokens": 0, "output_tokens": 0}
         try:
-            async for event in llm_client.chat_stream(deepseek_key, messages):
+            async for event in llm_client.chat_stream(
+                deepseek_key, messages, temperature=temperature, max_tokens=max_tokens
+            ):
                 if "delta" in event:
                     full_answer += event["delta"]
                     payload = json.dumps({"query_id": query_id, "content": event["delta"], "finish_reason": None}, ensure_ascii=False)
