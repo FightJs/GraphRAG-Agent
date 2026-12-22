@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import logging
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -7,6 +8,9 @@ from app.database import init_db
 from app.dependencies import require_provider_readiness
 from app.routers import api_keys, health, auth, kbs, documents, index, kg, qa, webhooks
 from app.routers.notifications import notif_router, prefs_router
+
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -30,7 +34,8 @@ app.add_middleware(
 
 @app.exception_handler(Exception)
 async def global_handler(request: Request, exc: Exception):
-    return JSONResponse(status_code=500, content={"code": 5000, "msg": str(exc)})
+    logger.exception("Unhandled exception on %s %s", request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"code": 5000, "msg": "服务器内部错误"})
 
 for r in [health.router, health.sys_router, auth.router, api_keys.router, prefs_router, notif_router]:
     app.include_router(r)
