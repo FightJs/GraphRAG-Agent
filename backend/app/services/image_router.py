@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 from dataclasses import dataclass
@@ -96,15 +97,20 @@ def _parse_route_json(content: str) -> dict | None:
             return data
     except json.JSONDecodeError:
         pass
-    # 截取首个 {...}
-    match = re.search(r"\{.*\}", content, re.DOTALL)
-    if not match:
-        return None
-    try:
-        data = json.loads(match.group(0))
-        return data if isinstance(data, dict) else None
-    except json.JSONDecodeError:
-        return None
+    # 逐个扫描 '{' 使用 JSONDecoder.raw_decode，避免贪婪正则跨越多组花括号
+    decoder = json.JSONDecoder()
+    pos = 0
+    while True:
+        idx = content.find("{", pos)
+        if idx == -1:
+            return None
+        try:
+            obj, _ = decoder.raw_decode(content, idx)
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            pass
+        pos = idx + 1
 
 
 def _coerce_decision(data: dict) -> RouteDecision | None:
@@ -114,9 +120,15 @@ def _coerce_decision(data: dict) -> RouteDecision | None:
         return None
     if kind not in VALID_KINDS:
         kind = "unknown"
-    try:
-        confidence = float(data.get("confidence"))
-    except (TypeError, ValueError):
+    raw_conf = data.get("confidence")
+    if isinstance(raw_conf, bool):
+        confidence = 0.0
+    else:
+        try:
+            confidence = float(raw_conf)
+        except (TypeError, ValueError):
+            confidence = 0.0
+    if not math.isfinite(confidence):
         confidence = 0.0
     confidence = max(0.0, min(1.0, confidence))
     reason = str(data.get("reason") or "").strip()[:200]
@@ -156,7 +168,7 @@ async def route(
     mime: str = "image/png",
 ) -> RouteDecision:
     """主路径：单次 VLM 分类；无 Key/失败时启发式降级。"""
-    if not vlm_key:
+    if not vlm_key or not image_bytes:
         return heuristic_route(caption, width, height)
 
     prompt_parts = ["请判断这张图片应如何处理。"]
