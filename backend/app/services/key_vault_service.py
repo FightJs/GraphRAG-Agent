@@ -182,6 +182,12 @@ async def _verify_deepseek(api_key: str) -> None:
             headers={"Authorization": f"Bearer {api_key}"}, json=payload,
         )
     response.raise_for_status()
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise ValueError("验证失败：DeepSeek 服务返回非 JSON 响应") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("choices"), list) or not data["choices"]:
+        raise ValueError("验证失败：DeepSeek 服务返回格式异常")
 
 
 async def _verify_mineru(api_key: str) -> None:
