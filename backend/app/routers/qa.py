@@ -1,3 +1,5 @@
+import json
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,14 +40,27 @@ async def kb_query(body: KBQARequest, user: User = Depends(get_current_user), db
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
     # non-stream: collect SSE and return plain JSON
-    full = ""
+    full: dict = {}
+    answer_parts: list[str] = []
     async for chunk in qa_service.kb_qa_stream(db, body.kb_id, body.doc_ids, body.question, user.user_id, mode):
-        if chunk.startswith("event: done"):
-            import json
-            data_line = [l for l in chunk.split("\n") if l.startswith("data:")]
-            if data_line:
-                full = json.loads(data_line[0][5:])
-    return Resp.ok(full or {"msg": "no result"})
+        data_lines = [line[5:].strip() for line in chunk.split("\n") if line.startswith("data:")]
+        if not data_lines:
+            continue
+        if chunk.startswith("event: delta"):
+            try:
+                delta_obj = json.loads(data_lines[0])
+            except ValueError:
+                continue
+            piece = delta_obj.get("content") if isinstance(delta_obj, dict) else None
+            if isinstance(piece, str) and piece:
+                answer_parts.append(piece)
+        elif chunk.startswith("event: done"):
+            full = json.loads(data_lines[0])
+    if isinstance(full, dict) and full:
+        if not full.get("answer"):
+            full["answer"] = "".join(answer_parts)
+        return Resp.ok(full)
+    return Resp.ok({"msg": "no result"})
 
 @router.get("/api/v1/qa/history")
 async def history(
