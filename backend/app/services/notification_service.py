@@ -76,14 +76,20 @@ async def create_notification(
     force: bool = False,
 ) -> Notification | None:
     """按用户偏好创建站内通知；force=True 时忽略偏好（测试/系统消息）。"""
-    if not force and not await is_enabled(db, user_id, notif_type):
+    clean_type = (notif_type or "").strip()
+    clean_title = (title or "").strip()[:255]
+    if not clean_type or len(clean_type) > 32:
+        raise ValueError("4001:通知类型无效")
+    if not clean_title:
+        raise ValueError("4001:通知标题不能为空")
+    if not force and not await is_enabled(db, user_id, clean_type):
         return None
     notif = Notification(
         notification_id=str(uuid.uuid4()),
         user_id=user_id,
-        type=notif_type,
-        title=title,
-        body=body,
+        type=clean_type,
+        title=clean_title,
+        body=(body or "").strip(),
         related_id=related_id,
     )
     db.add(notif)
@@ -148,11 +154,14 @@ async def generate_weekly_qa_digest(db: AsyncSession, user_id: str) -> Notificat
 
 
 async def list_notifications(db: AsyncSession, user_id: str, limit: int = 20) -> list[Notification]:
+    if isinstance(limit, bool) or int(limit) <= 0:
+        return []
+    safe_limit = min(int(limit), 100)
     result = await db.execute(
         select(Notification)
         .where(Notification.user_id == user_id)
-        .order_by(Notification.created_at.desc())
-        .limit(limit)
+        .order_by(Notification.created_at.desc(), Notification.notification_id.desc())
+        .limit(safe_limit)
     )
     return list(result.scalars().all())
 
