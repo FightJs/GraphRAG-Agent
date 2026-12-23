@@ -1,4 +1,4 @@
-import asyncio, json, logging, uuid, random
+import asyncio, json, logging, shutil, uuid, random
 from datetime import datetime
 from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -82,16 +82,23 @@ async def start_index_task(db: AsyncSession, doc_id: str, owner_id: str) -> Inde
     if doc.status == "indexing":
         raise ValueError("5003:文档正在索引中")
     doc.status = "indexing"
-    stages = [{"name": s["name"], "label": s["label"], "status": "pending", "progress": 0} for s in STAGES]
+    stages = [{"name": s["name"], "label": s["label"], "status": "running" if i == 0 else "pending", "progress": 0} for i, s in enumerate(STAGES)]
     task = IndexTask(task_id=str(uuid.uuid4()), doc_id=doc_id, status="indexing", progress=0, stages_json=json.dumps(stages, ensure_ascii=False))
     db.add(task)
     await db.commit()
     await db.refresh(task)
     _cancelled_tasks.discard(task.task_id)
-    asyncio.create_task(_run_pipeline(doc_id, task.task_id, doc.original_name, doc.file_path, doc.file_format, owner_id))
+    _track_task(asyncio.create_task(_run_pipeline(doc_id, task.task_id, doc.original_name, doc.file_path, doc.file_format, owner_id)))
     return task
 
 _cancelled_tasks: set[str] = set()
+_PENDING_TASKS: set[asyncio.Task] = set()
+
+
+def _track_task(task: asyncio.Task) -> asyncio.Task:
+    _PENDING_TASKS.add(task)
+    task.add_done_callback(_PENDING_TASKS.discard)
+    return task
 
 def _is_cancelled(task_id: str) -> bool:
     return task_id in _cancelled_tasks
@@ -141,6 +148,8 @@ async def _advance_stage(db: AsyncSession, task_id: str, index: int) -> bool:
     stages = json.loads(task.stages_json)
     stages[index]["status"] = "done"
     stages[index]["progress"] = 100
+    if index + 1 < len(stages) and stages[index + 1].get("status") == "pending":
+        stages[index + 1]["status"] = "running"
     task.stages_json = json.dumps(stages, ensure_ascii=False)
     task.progress = int((index + 1) / len(STAGES) * 100)
     await db.commit()
@@ -196,6 +205,23 @@ async def _fail_task(db: AsyncSession, doc_id: str, task_id: str, message: str, 
     result2 = await db.execute(select(IndexTask).where(IndexTask.task_id == task_id))
     task = result2.scalar_one_or_none()
     if task:
+        try:
+            stages = json.loads(task.stages_json or "[]")
+            if isinstance(stages, list):
+                marked = False
+                for st in stages:
+                    if isinstance(st, dict) and st.get("status") == "running":
+                        st["status"] = "failed"
+                        marked = True
+                        break
+                if not marked:
+                    for st in stages:
+                        if isinstance(st, dict) and st.get("status") == "pending":
+                            st["status"] = "failed"
+                            break
+                task.stages_json = json.dumps(stages, ensure_ascii=False)
+        except Exception:
+            pass
         task.status = "failed"
         task.error_message = message
         await db.commit()
@@ -234,6 +260,14 @@ async def _run_pipeline(doc_id: str, task_id: str, original_name: str, file_path
             image_metas: list[dict] = []
             table_ids_by_block: dict[int, str] = {}
             image_ids_by_block: dict[int, str] = {}
+
+            # 重新索引前清理遗留媒体目录与 content_list，防止旧产物混入本次结果
+            media_dir = media_store.media_root(doc_id)
+            if media_dir.exists():
+                shutil.rmtree(media_dir, ignore_errors=True)
+            cl_path = _content_list_path(doc_id)
+            if cl_path.exists():
+                cl_path.unlink(missing_ok=True)
 
             # Stage 0: parse — 优先 MinerU 结构化解析 + media 落盘；失败/无 Key 时回退本地 extract_text
             if use_llm:
@@ -374,6 +408,9 @@ async def _run_pipeline(doc_id: str, task_id: str, original_name: str, file_path
                 if not any(n.get("type") == "DOCUMENT" for n in kg.get("nodes") or []):
                     if table_records or image_metas or content_list:
                         kg = media_store.ensure_document_node(kg, doc_id, original_name)
+                        kg.setdefault("meta", {})
+                        kg["meta"]["total_nodes"] = len(kg.get("nodes") or [])
+                        kg["meta"]["total_edges"] = len(kg.get("edges") or [])
 
             _kg_path(doc_id).write_text(json.dumps(kg, ensure_ascii=False, indent=2), encoding="utf-8")
             if not await _advance_stage(db, task_id, 3):
