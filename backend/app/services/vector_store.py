@@ -17,6 +17,29 @@ logger = logging.getLogger(__name__)
 COLLECTION = "doc_chunks"
 
 
+def _truncate_utf8(text: str, max_bytes: int) -> str:
+    """按 UTF-8 字节上限安全截断字符串，避免 Milvus VARCHAR 字节超限或破坏多字节字符。"""
+    if max_bytes <= 0 or not text:
+        return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _safe_page_idx(val) -> int:
+    if val is None or isinstance(val, bool):
+        return 0
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _escape_filter_literal(value: str) -> str:
+    return str(value).replace("\\", "\\\\").replace('"', '\\"')
+
+
 class VectorStore:
     def __init__(self) -> None:
         self._client = None
@@ -61,22 +84,28 @@ class VectorStore:
         if not chunks or not vectors or len(chunks) != len(vectors):
             raise ValueError("chunks/vectors length mismatch")
         dim = len(vectors[0])
+        if dim <= 0:
+            raise ValueError("embedding dimension must be positive")
+        for vec in vectors:
+            if len(vec) != dim:
+                raise ValueError(f"inconsistent vector dimension: expected {dim}, got {len(vec)}")
         self.ensure_collection(dim)
         client = self._connect()
         rows = []
         for chunk, vec in zip(chunks, vectors):
-            chunk_id = str(chunk.get("id") or chunk.get("chunk_id") or uuid.uuid4())
+            raw_cid = chunk.get("id") if chunk.get("id") is not None else chunk.get("chunk_id")
+            chunk_id = _truncate_utf8(str(raw_cid if raw_cid is not None else uuid.uuid4()), 64)
             rows.append({
-                "id": f"{doc_id}:{chunk_id}"[:64],
-                "owner_id": owner_id,
-                "doc_id": doc_id,
+                "id": _truncate_utf8(f"{doc_id}:{chunk_id}", 64),
+                "owner_id": _truncate_utf8(str(owner_id), 64),
+                "doc_id": _truncate_utf8(str(doc_id), 64),
                 "chunk_id": chunk_id,
-                "text": (chunk.get("text") or "")[:3900],
-                "page_idx": int(chunk.get("page_idx") or 0),
+                "text": _truncate_utf8(chunk.get("text") or "", 3900),
+                "page_idx": _safe_page_idx(chunk.get("page_idx")),
                 "media_refs": json.dumps(chunk.get("media_refs") or [], ensure_ascii=False)[:1900],
                 "vector": vec,
             })
-        client.delete(COLLECTION, filter=f'doc_id == "{doc_id}"')
+        client.delete(COLLECTION, filter=f'doc_id == "{_escape_filter_literal(doc_id)}"')
         client.insert(COLLECTION, rows)
         return len(rows)
 
@@ -88,14 +117,14 @@ class VectorStore:
         doc_ids: list[str] | None = None,
         top_k: int = 5,
     ) -> list[dict]:
-        if not query_vector:
+        if not query_vector or top_k <= 0:
             return []
         client = self._connect()
         if not client.has_collection(COLLECTION):
             return []
-        filters = [f'owner_id == "{owner_id}"']
+        filters = [f'owner_id == "{_escape_filter_literal(owner_id)}"']
         if doc_ids:
-            ids = ", ".join(f'"{d}"' for d in doc_ids)
+            ids = ", ".join(f'"{_escape_filter_literal(d)}"' for d in doc_ids)
             filters.append(f"doc_id in [{ids}]")
         expr = " and ".join(filters)
         output_fields = ["doc_id", "chunk_id", "text", "page_idx", "media_refs"]
@@ -124,7 +153,7 @@ class VectorStore:
     def delete_doc(self, doc_id: str) -> None:
         client = self._connect()
         if client.has_collection(COLLECTION):
-            client.delete(COLLECTION, filter=f'doc_id == "{doc_id}"')
+            client.delete(COLLECTION, filter=f'doc_id == "{_escape_filter_literal(doc_id)}"')
 
 
 vector_store = VectorStore()
