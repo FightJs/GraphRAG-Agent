@@ -97,15 +97,16 @@ def _chunk_to_source(chunk: dict, doc_id: str, doc_title: str, max_len: int = 12
     }
 
 def _label_hit(label: str, question: str) -> bool:
-    label = (label or "").strip()
+    label = (label or "").strip().lower()
+    question_l = (question or "").lower()
     if not label or len(label) < 2:
         return False
-    if label in question:
+    if label in question_l:
         return True
     grams = [label[i:i + 2] for i in range(len(label) - 1)]
     if not grams:
         return False
-    hits = sum(1 for g in grams if g in question)
+    hits = sum(1 for g in grams if g in question_l)
     return hits / len(grams) >= 0.5
 
 def _node_text_blob(node: dict) -> str:
@@ -130,10 +131,10 @@ def _select_kg_for_question(kg: dict, question: str, max_nodes: int = 50, max_ed
     }
     # 宽松兜底：问题词出现在 label/attributes 任一处也算命中（避免无意义地倒全图）
     if not seed_ids:
-        q_tokens = [t for t in _tokenize(question) if len(t) >= 2]
+        q_tokens = [t.lower() for t in _tokenize(question) if len(t) >= 2]
         for n in nodes:
-            blob = _node_text_blob(n)
-            if any(t in blob for t in q_tokens):
+            blob_l = _node_text_blob(n).lower()
+            if any(t in blob_l for t in q_tokens):
                 seed_ids.add(n["id"])
     if not seed_ids:
         # KG-Only 语义：未命中实体时不回退全图，避免把无关原文/全图交给 LLM
@@ -473,7 +474,8 @@ async def kb_qa_stream(db: AsyncSession, kb_id: str, doc_ids: list[str], questio
     sources: list[dict] = []
     docs_meta: list[tuple[str, str, dict]] = []
     total_nodes = 0
-    for doc_id in doc_ids[:10]:
+    unique_doc_ids = list(dict.fromkeys(d for d in doc_ids if isinstance(d, str) and d.strip()))[:10]
+    for doc_id in unique_doc_ids:
         kp = _kg_path(doc_id)
         kg = json.loads(kp.read_text(encoding="utf-8")) if kp.exists() else {"nodes": [], "edges": []}
         total_nodes += len(kg.get("nodes") or [])
@@ -541,7 +543,7 @@ async def kb_qa_stream(db: AsyncSession, kb_id: str, doc_ids: list[str], questio
                     "page": 1, "excerpt": ans[:80] + "...", "snippet": ans[:80] + "...",
                 })
         sources = mock_sources or (sources if mode_used == "agentic" else [])
-        full_answer = f"联合分析 {len(doc_ids)} 份文档后的综合回答：\n\n" + "\n\n---\n\n".join(answers[:3]) if answers else "未找到相关信息"
+        full_answer = f"联合分析 {len(unique_doc_ids)} 份文档后的综合回答：\n\n" + "\n\n---\n\n".join(answers[:3]) if answers else "未找到相关信息"
         if mode_used == "agentic" and sources:
             full_answer += "\n\n（已附引用来源）"
         if mode_used == "kg_only":
