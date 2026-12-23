@@ -237,10 +237,45 @@ def _grid_to_md(headers: list[list[str]], rows: list[list[str]], caption: str = 
     return "\n".join(lines) + "\n"
 
 
+def _safe_page_idx(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _parse_llm_json_dict(content: str) -> dict | None:
+    """兼容 Markdown 代码围栏与前后文本的 JSON 对象解析，非字典返回 None。"""
+    text = (content or "").strip()
+    if not text:
+        return None
+    if text.startswith("```"):
+        first_nl = text.find("\n")
+        text = text[first_nl + 1:] if first_nl != -1 else text[3:]
+        if text.rstrip().endswith("```"):
+            text = text.rstrip()[:-3]
+        text = text.strip()
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else None
+    except json.JSONDecodeError:
+        pass
+    decoder = json.JSONDecoder()
+    pos = 0
+    while True:
+        idx = text.find("{", pos)
+        if idx == -1:
+            return None
+        try:
+            obj, _ = decoder.raw_decode(text, idx)
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            pass
+        pos = idx + 1
+
+
 def _empty_record(doc_id: str, table_id: str, block: dict, source_format: str, html_source: str, md_source: str, reason: str | None) -> dict:
-    page_idx = block.get("page_idx")
-    if not isinstance(page_idx, int):
-        page_idx = None
+    page_idx = _safe_page_idx(block.get("page_idx"))
     bbox = block.get("bbox")
     if not isinstance(bbox, list):
         bbox = None
@@ -354,7 +389,7 @@ def parse_table(block: dict, doc_id: str, seq: int) -> dict:
     elif len(rows) == 0 and headers and all(not c for c in headers[0]):
         skipped_reason = "empty_cells"
 
-    page_idx = block.get("page_idx") if isinstance(block.get("page_idx"), int) else None
+    page_idx = _safe_page_idx(block.get("page_idx"))
     bbox = block.get("bbox") if isinstance(block.get("bbox"), list) else None
 
     record = {
@@ -450,7 +485,9 @@ async def maybe_repair_table(record: dict, api_key: str | None) -> dict:
             max_tokens=settings.TABLE_SUMMARY_MAX_TOKENS,
             response_format_json=True,
         )
-        data = json.loads(content)
+        data = _parse_llm_json_dict(content)
+        if data is None:
+            return record
         headers = [[_norm_cell(c) for c in row] for row in (data.get("headers") or []) if isinstance(row, list)]
         rows = [[_norm_cell(c) for c in row] for row in (data.get("rows") or []) if isinstance(row, list)]
         if not headers and not rows:
@@ -476,7 +513,7 @@ async def maybe_repair_table(record: dict, api_key: str | None) -> dict:
 
 
 def _should_summarize(record: dict) -> bool:
-    if record.get("parse_meta", {}).get("skipped_reason"):
+    if (record.get("parse_meta") or {}).get("skipped_reason"):
         return False
     if not settings.TABLE_SUMMARY_ENABLED:
         return False
@@ -521,7 +558,7 @@ JSON 格式：
 
 async def summarize(record: dict, api_key: str | None) -> dict:
     """调用 LLM 生成表格总结，失败时降级且不抛穿。原地更新并返回 record。"""
-    if record.get("parse_meta", {}).get("skipped_reason"):
+    if (record.get("parse_meta") or {}).get("skipped_reason"):
         record["summary"] = ""
         record["summary_status"] = "skipped"
         record["key_entities"] = []
@@ -559,7 +596,9 @@ async def summarize(record: dict, api_key: str | None) -> dict:
             max_tokens=settings.TABLE_SUMMARY_MAX_TOKENS,
             response_format_json=True,
         )
-        data = json.loads(content)
+        data = _parse_llm_json_dict(content)
+        if data is None:
+            raise ValueError("invalid summary JSON")
         summary = str(data.get("summary") or "").strip()
         key_entities = [str(x) for x in (data.get("key_entities") or []) if str(x).strip()][:12]
         if not summary:
@@ -637,10 +676,15 @@ def attach_to_kg(
     edges = kg.setdefault("edges", [])
     edge_keys = {(e.get("source"), e.get("target"), e.get("relation")) for e in edges}
 
-    for record in records:
-        if record.get("parse_meta", {}).get("skipped_reason"):
+    for idx, record in enumerate(records):
+        if not isinstance(record, dict):
             continue
-        seq = int(record["table_id"].rsplit("_", 1)[-1])
+        if (record.get("parse_meta") or {}).get("skipped_reason"):
+            continue
+        raw_tid = str(record.get("table_id") or "")
+        tail = raw_tid.rsplit("_", 1)[-1] if "_" in raw_tid else ""
+        seq = int(tail) if tail.isdigit() else idx
+        table_id = raw_tid or make_table_id(doc_id, seq)
         node_id = make_table_node_id(doc_id, seq)
         # 重建时覆盖同 id 节点
         if node_id in existing_ids:
@@ -654,14 +698,14 @@ def attach_to_kg(
             "label": label,
             "type": "TABLE",
             "attributes": {
-                "media_id": record["table_id"],
+                "media_id": table_id,
                 "page_idx": record.get("page_idx"),
                 "n_rows": record.get("n_rows", 0),
                 "n_cols": record.get("n_cols", 0),
                 "caption": record.get("caption") or "",
                 "summary": record.get("summary") or "",
                 "summary_status": record.get("summary_status") or "failed",
-                "source_ref": f"{{{{TABLE:{record['table_id']}}}}}",
+                "source_ref": f"{{{{TABLE:{table_id}}}}}",
             },
         }
         kg["nodes"].append(node)
@@ -705,7 +749,7 @@ async def process_tables(
         record = parse_table(block, doc_id, seq)
         if (record.get("parse_meta") or {}).get("parser") == "failed":
             record = await maybe_repair_table(record, api_key)
-        if record.get("parse_meta", {}).get("skipped_reason"):
+        if (record.get("parse_meta") or {}).get("skipped_reason"):
             record["summary_status"] = "skipped"
             record["summary"] = ""
             record["key_entities"] = []
