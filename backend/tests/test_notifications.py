@@ -185,3 +185,30 @@ class TestNotifications:
     async def test_notifications_require_auth(self, client):
         r = await client.get("/api/v2/notifications")
         assert r.status_code == 401
+
+    async def test_create_notification_rejects_blank_title_or_type(self, client, auth_headers):
+        me = await client.get("/api/v2/auth/me", headers=auth_headers)
+        user_id = me.json()["data"]["user_id"]
+
+        async with AsyncSessionLocal() as db:
+            with pytest.raises(ValueError, match="4001"):
+                await notification_service.create_notification(
+                    db, user_id, notification_service.TYPE_INDEX_COMPLETED, title="   ", force=True
+                )
+            with pytest.raises(ValueError, match="4001"):
+                await notification_service.create_notification(
+                    db, user_id, "   ", title="有效标题", force=True
+                )
+
+    async def test_list_notifications_handles_non_positive_limit(self, client, auth_headers):
+        me = await client.get("/api/v2/auth/me", headers=auth_headers)
+        user_id = me.json()["data"]["user_id"]
+
+        async with AsyncSessionLocal() as db:
+            await notification_service.create_notification(
+                db, user_id, notification_service.TYPE_INDEX_COMPLETED, title="边界测试", force=True
+            )
+            assert await notification_service.list_notifications(db, user_id, limit=-1) == []
+            assert await notification_service.list_notifications(db, user_id, limit=0) == []
+            items = await notification_service.list_notifications(db, user_id, limit=500)
+            assert len(items) >= 1
