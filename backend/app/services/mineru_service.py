@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import time
 import zipfile
 from pathlib import Path
 
@@ -18,6 +19,16 @@ class MinerUError(Exception):
 
 def _auth(api_key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}"}
+
+
+def _parse_json_dict(resp: httpx.Response, label: str) -> dict:
+    try:
+        body = resp.json()
+    except ValueError as exc:
+        raise MinerUError(f"{label} 返回非 JSON 响应") from exc
+    if not isinstance(body, dict):
+        raise MinerUError(f"{label} 响应结构异常：预期 JSON 对象")
+    return body
 
 
 def _pick_upload_url(file_info) -> str:
@@ -77,13 +88,19 @@ async def extract_pdf(api_key: str, file_path: str, filename: str | None = None)
             raise MinerUError(f"MinerU 提交失败: {exc}") from exc
         if batch_resp.status_code >= 400:
             raise MinerUError(f"file-urls/batch HTTP {batch_resp.status_code}: {batch_resp.text[:400]}")
-        body = batch_resp.json()
+        body = _parse_json_dict(batch_resp, "file-urls/batch")
         if body.get("code") != 0:
             raise MinerUError(f"file-urls/batch error: {body}")
 
-        data = body.get("data") or {}
+        data = body.get("data")
+        if data is None:
+            data = {}
+        elif not isinstance(data, dict):
+            raise MinerUError(f"file-urls/batch data 结构异常: {body}")
         batch_id = data.get("batch_id")
         raw_list = data.get("file_urls") or []
+        if not isinstance(raw_list, list):
+            raise MinerUError(f"file-urls/batch file_urls 结构异常: {body}")
         if not batch_id or not raw_list:
             raise MinerUError(f"batch 响应缺少 batch_id/file_urls: {body}")
 
@@ -106,31 +123,42 @@ async def extract_pdf(api_key: str, file_path: str, filename: str | None = None)
 
 async def _poll_batch(client: httpx.AsyncClient, api_key: str, batch_id: str) -> dict:
     url = f"{settings.MINERU_BASE_URL}/extract-results/batch/{batch_id}"
-    deadline = asyncio.get_event_loop().time() + settings.MINERU_POLL_TIMEOUT
-    while asyncio.get_event_loop().time() < deadline:
+    deadline = time.monotonic() + max(0.0, float(settings.MINERU_POLL_TIMEOUT))
+    while True:
         try:
             resp = await client.get(url, headers=_auth(api_key))
             resp.raise_for_status()
         except httpx.HTTPError as exc:
             raise MinerUError(f"轮询失败: {exc}") from exc
-        body = resp.json()
+        body = _parse_json_dict(resp, "extract-results/batch")
         if body.get("code") != 0:
             raise MinerUError(f"batch poll error: {body}")
-        items = (body.get("data") or {}).get("extract_result") or []
-        if not items:
-            await asyncio.sleep(settings.MINERU_POLL_INTERVAL)
-            continue
-        item = items[0]
-        state = item.get("state")
-        if state == "done":
-            result = item.get("result") or {}
-            if result.get("content_list_url") or result.get("full_zip_url") or result.get("zip_url"):
-                return result
-            if item.get("full_zip_url"):
-                return item
-            raise MinerUError(f"完成结果缺少下载链接: {item}")
-        if state == "failed":
-            raise MinerUError(f"MinerU 解析失败: {item.get('err_msg') or 'unknown'}")
+        data = body.get("data")
+        if data is None:
+            data = {}
+        elif not isinstance(data, dict):
+            raise MinerUError(f"batch poll data 结构异常: {body}")
+        items = data.get("extract_result") or []
+        if not isinstance(items, list):
+            raise MinerUError(f"batch poll extract_result 结构异常: {body}")
+        if items:
+            item = items[0]
+            if not isinstance(item, dict):
+                raise MinerUError(f"batch poll item 结构异常: {item}")
+            state = item.get("state")
+            if state == "done":
+                result = item.get("result") or {}
+                if isinstance(result, dict) and (
+                    result.get("content_list_url") or result.get("full_zip_url") or result.get("zip_url")
+                ):
+                    return result
+                if item.get("full_zip_url"):
+                    return item
+                raise MinerUError(f"完成结果缺少下载链接: {item}")
+            if state == "failed":
+                raise MinerUError(f"MinerU 解析失败: {item.get('err_msg') or 'unknown'}")
+        if time.monotonic() >= deadline:
+            break
         await asyncio.sleep(settings.MINERU_POLL_INTERVAL)
     raise MinerUError(f"MinerU 任务超时: batch_id={batch_id}")
 
@@ -190,7 +218,8 @@ async def _fetch_outputs(client: httpx.AsyncClient, result: dict) -> dict:
             zip_bytes = None
 
     page_idxes = {b.get("page_idx") for b in content_list if isinstance(b, dict)}
-    page_count = (max((p for p in page_idxes if isinstance(p, int)), default=-1) + 1) or len(content_list)
+    valid_pages = [p for p in page_idxes if isinstance(p, int) and not isinstance(p, bool) and p >= 0]
+    page_count = (max(valid_pages) + 1) if valid_pages else len(content_list)
 
     return {
         "content_list": content_list,
