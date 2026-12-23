@@ -44,35 +44,72 @@ def sanitize_exclusive_types(nodes: list[dict]) -> list[dict]:
     return kept
 
 
-def _try_recover_json(content: str) -> dict | None:
-    """尝试从截断的 JSON 字符串中抢救已完整的 nodes/edges 数组"""
+def _strip_code_fences(content: str) -> str:
+    text = (content or "").strip()
+    if text.startswith("```"):
+        first_nl = text.find("\n")
+        text = text[first_nl + 1:] if first_nl != -1 else text[3:]
+        if text.rstrip().endswith("```"):
+            text = text.rstrip()[:-3]
+    return text.strip()
+
+
+def _extract_balanced_array(text: str, key: str) -> list:
+    """按括号深度扫描提取 key 对应的 JSON 数组，兼容嵌套列表与截断恢复。"""
     import re
-    try:
-        # 尝试直接解析
-        return json.loads(content)
-    except json.JSONDecodeError:
-        pass
-    # 截断发生在 nodes 数组中间——尝试提取已完整的元素
-    nodes, edges = [], []
-    nodes_match = re.search(r'"nodes"\s*:\s*(\[.*?\])', content, re.DOTALL)
-    if nodes_match:
-        try:
-            nodes = json.loads(nodes_match.group(1))
-        except json.JSONDecodeError:
-            # 数组本身也截断了，取到最后一个完整的 } 为止
-            raw = nodes_match.group(1)
-            last_close = raw.rfind('}')
-            if last_close > 0:
+
+    m = re.search(rf'"{re.escape(key)}"\s*:\s*\[', text)
+    if not m:
+        return []
+    start = m.end() - 1
+    depth = 0
+    in_str = False
+    escaped = False
+    last_top_obj_end = -1
+
+    for idx in range(start, len(text)):
+        ch = text[idx]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "[" or ch == "{":
+            depth += 1
+        elif ch == "]" or ch == "}":
+            depth -= 1
+            if ch == "}" and depth == 1:
+                last_top_obj_end = idx
+            if ch == "]" and depth == 0:
                 try:
-                    nodes = json.loads(raw[:last_close + 1] + ']')
+                    parsed = json.loads(text[start : idx + 1])
+                    return parsed if isinstance(parsed, list) else []
                 except json.JSONDecodeError:
-                    pass
-    edges_match = re.search(r'"edges"\s*:\s*(\[.*?\])', content, re.DOTALL)
-    if edges_match:
+                    break
+
+    if last_top_obj_end > start:
         try:
-            edges = json.loads(edges_match.group(1))
+            parsed = json.loads(text[start : last_top_obj_end + 1] + "]")
+            return parsed if isinstance(parsed, list) else []
         except json.JSONDecodeError:
             pass
+    return []
+
+
+def _try_recover_json(content: str) -> dict | None:
+    """尝试从 Markdown 围栏或截断的 JSON 字符串中抢救已完整的 nodes/edges 数组"""
+    cleaned = _strip_code_fences(content)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        pass
+    nodes = _extract_balanced_array(cleaned, "nodes")
+    edges = _extract_balanced_array(cleaned, "edges")
     if nodes or edges:
         logger.warning("JSON was truncated; recovered %d nodes, %d edges", len(nodes), len(edges))
         return {"nodes": nodes, "edges": edges}
@@ -136,12 +173,14 @@ def _merge_chunk_results(chunk_results: list[dict]) -> dict:
                     "attributes": node.get("attributes") or {},
                 }
             local_id = node.get("local_id")
-            if local_id:
-                local_to_global[str(local_id)] = node_id_map[key]
+            if local_id is not None and not isinstance(local_id, bool) and str(local_id).strip():
+                local_to_global[str(local_id).strip()] = node_id_map[key]
 
         for edge in result["edges"]:
-            src = local_to_global.get(str(edge.get("source", "")))
-            tgt = local_to_global.get(str(edge.get("target", "")))
+            raw_src = edge.get("source")
+            raw_tgt = edge.get("target")
+            src = local_to_global.get(str(raw_src).strip() if raw_src is not None else "")
+            tgt = local_to_global.get(str(raw_tgt).strip() if raw_tgt is not None else "")
             relation = str(edge.get("relation", "")).strip()
             if not src or not tgt or not relation or src == tgt:
                 continue
