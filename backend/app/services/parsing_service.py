@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 
 def extract_text(file_path: str, file_format: str) -> tuple[str, int]:
     """返回 (纯文本, 页数/分片数估计)"""
-    fmt = file_format.lower()
+    fmt = (file_format or "").strip().lstrip(".").lower()
     if fmt == "pdf":
         return _extract_pdf(file_path)
     if fmt == "docx":
@@ -242,10 +242,13 @@ def _render_block(
     if block_type in _SKIP_BLOCK_TYPES:
         return ""
     if block_type == "text":
-        level = block.get("text_level") or 0
+        if not content:
+            return ""
+        raw_level = block.get("text_level")
+        level = raw_level if isinstance(raw_level, int) and not isinstance(raw_level, bool) else 0
         if level > 0:
-            return f"{'#' * level} {content}\n"
-        return f"{content}\n" if content else ""
+            return f"{'#' * min(level, 6)} {content}\n"
+        return f"{content}\n"
     if block_type == "table":
         caption = as_text(block.get("table_caption"))
         if media_mode == "enhanced" and media_table_id:
@@ -303,6 +306,12 @@ def content_list_to_markdown(
         if rendered.strip():
             parts.append(rendered)
     return "\n".join(parts).strip()
+
+
+def _valid_page_idx(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
 
 
 def content_list_to_chunks(
@@ -373,8 +382,8 @@ def content_list_to_chunks(
                 continue
             if block.get("type") == "image" and i not in image_ids:
                 continue
-            page_idx = block.get("page_idx")
-            if not isinstance(page_idx, int):
+            page_idx = _valid_page_idx(block.get("page_idx"))
+            if page_idx is None:
                 page_idx = 0
             pages.setdefault(page_idx, []).append((i, block))
         raw_units: list[dict] = []
@@ -400,8 +409,16 @@ def content_list_to_chunks(
                 continue
             if btype == "image" and i not in image_ids:
                 continue
-            page_idx = block.get("page_idx") if isinstance(block.get("page_idx"), int) else None
-            if btype == "text" and (block.get("text_level") or 0) == 1:
+            page_idx = _valid_page_idx(block.get("page_idx"))
+            raw_level = block.get("text_level")
+            is_h1 = (
+                btype == "text"
+                and isinstance(raw_level, int)
+                and not isinstance(raw_level, bool)
+                and raw_level == 1
+                and bool(_block_text(block))
+            )
+            if is_h1:
                 if current and current_title:
                     raw_units.append(
                         {

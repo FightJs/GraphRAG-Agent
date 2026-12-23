@@ -156,3 +156,42 @@ def test_content_list_list_caption_and_footnote_do_not_crash():
     assert chunks
     assert any("表1 财务数据" in c["text"] for c in chunks)
     assert any("第一行 第二行" in c["text"] for c in chunks)
+
+
+def test_extract_text_normalizes_leading_dot_and_whitespace(tmp_path):
+    sample = tmp_path / "note.txt"
+    sample.write_text("hello world\nsecond line", encoding="utf-8")
+    text, pages = parsing_service.extract_text(str(sample), " .TXT ")
+    assert "hello world" in text
+    assert pages >= 1
+
+
+def test_render_block_skips_empty_heading_and_clamps_level():
+    blocks = [
+        {"type": "text", "content": "   ", "text_level": 1, "page_idx": 0},
+        {"type": "text", "content": "Bool level", "text_level": True, "page_idx": 0},
+        {"type": "text", "content": "Deep heading", "text_level": 10, "page_idx": 0},
+    ]
+    md = parsing_service.content_list_to_markdown(blocks)
+    assert "# \n" not in md
+    assert md.splitlines()[0] == "Bool level"
+    assert "###### Deep heading" in md
+
+
+def test_content_list_to_chunks_ignores_bool_and_negative_page_idx():
+    blocks = [
+        {"type": "text", "content": "bool page", "page_idx": True},
+        {"type": "text", "content": "neg page", "page_idx": -1},
+    ]
+    chunks = parsing_service.content_list_to_chunks(blocks, split_by="page", chunk_size=2000)
+    assert len(chunks) == 1
+    assert chunks[0]["page_idx"] == 0
+    assert type(chunks[0]["page_idx"]) is int
+
+    sec_blocks = [
+        {"type": "text", "content": "章节一", "text_level": 1, "page_idx": True},
+        {"type": "text", "content": "正文", "text_level": 0, "page_idx": -3},
+    ]
+    sec_chunks = parsing_service.content_list_to_chunks(sec_blocks, split_by="section", chunk_size=2000)
+    assert len(sec_chunks) == 1
+    assert sec_chunks[0]["page_idx"] is None
