@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -109,6 +110,8 @@ def _result_from_rapidocr(raw) -> tuple[str, float, list]:
 def run(image_bytes: bytes, engine: str | None = None) -> OcrResult:
     """对单张图片执行 OCR。异常不抛穿，返回 status=failed。"""
     engine_name = engine or settings.OCR_ENGINE
+    if not image_bytes:
+        return OcrResult(engine=f"{engine_name}:{settings.OCR_LANG}", status="failed", error="空图片数据")
     eng = _load_engine()
     if eng is None:
         return OcrResult(engine=f"{engine_name}:unavailable", status="failed", error="OCR 引擎不可用")
@@ -125,11 +128,11 @@ def run(image_bytes: bytes, engine: str | None = None) -> OcrResult:
         # OCR 可使用原图；过小图做 1.5 倍放大提升可读性
         w, h = img.size
         if max(w, h) < 256:
-            img = img.resize((int(w * 1.5), int(h * 1.5)), Image.Resampling.LANCZOS)
+            img = img.resize((max(1, int(w * 1.5)), max(1, int(h * 1.5))), Image.Resampling.LANCZOS)
         arr = np.array(img)
         raw = eng(arr)
         if raw is None:
-            return OcrResult(engine=engine_name, status="ok", text="", avg_confidence=0.0)
+            return OcrResult(engine=f"{engine_name}:{settings.OCR_LANG}", status="ok", text="", avg_confidence=0.0)
         text, avg_conf, detail = _result_from_rapidocr(raw)
         norm = normalize_ocr_text(text)
         return OcrResult(
@@ -144,11 +147,25 @@ def run(image_bytes: bytes, engine: str | None = None) -> OcrResult:
         return OcrResult(engine=engine_name, status="failed", error=str(exc))
 
 
+def _clean_confidence(value) -> float:
+    if value is None or isinstance(value, bool):
+        return 0.0
+    try:
+        conf = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(conf):
+        return 0.0
+    conf = max(0.0, min(1.0, conf))
+    return round(conf, 4)
+
+
 def to_meta_block(result: OcrResult) -> dict:
+    text = result.text if isinstance(result.text, str) else ("" if result.text is None else str(result.text))
     return {
         "engine": result.engine,
-        "text": result.text,
-        "avg_confidence": round(result.avg_confidence, 4) if result.avg_confidence else 0.0,
+        "text": text,
+        "avg_confidence": _clean_confidence(result.avg_confidence),
         "status": result.status,
         "error": result.error,
     }
