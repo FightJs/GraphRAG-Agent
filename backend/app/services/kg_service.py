@@ -86,7 +86,18 @@ async def apply_kg_operations(db: AsyncSession, doc_id: str, owner_id: str, oper
     kg["nodes"] = list(nodes.values())
     kg["edges"] = list(edges.values())
     now = datetime.utcnow().isoformat() + "Z"
-    kg["meta"] = {"total_nodes": len(kg["nodes"]), "total_edges": len(kg["edges"]), "last_edited_at": now}
+    prev_meta = kg.get("meta")
+    meta = dict(prev_meta) if isinstance(prev_meta, dict) else {}
+    meta["total_nodes"] = len(kg["nodes"])
+    meta["total_edges"] = len(kg["edges"])
+    meta["last_edited_at"] = now
+    table_count = sum(1 for n in kg["nodes"] if n.get("type") == "TABLE")
+    image_count = sum(1 for n in kg["nodes"] if n.get("type") == "IMAGE")
+    if "table_count" in meta or table_count > 0:
+        meta["table_count"] = table_count
+    if "image_count" in meta or image_count > 0:
+        meta["image_count"] = image_count
+    kg["meta"] = meta
     _kg_path(doc_id).write_text(json.dumps(kg, ensure_ascii=False, indent=2))
     doc.node_count = len(kg["nodes"])
     doc.edge_count = len(kg["edges"])
