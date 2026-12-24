@@ -248,3 +248,32 @@ def test_normalize_chunks_defaults_media_refs():
     with_refs = [{"text": "x {{TABLE:tbl_x_0000}}", "page_idx": 1}]
     norm2 = parsing_service.normalize_chunks(with_refs)
     assert norm2[0]["media_refs"] == ["tbl_x_0000"]
+
+
+def test_parse_md_table_preserves_double_dash_rows_and_escaped_pipes():
+    md = (
+        "| 指标 | Q1 | Q2 |\n"
+        "| --- | --- | --- |\n"
+        "| -- | -- | -- |\n"
+        r"| A \| B | 10 | 20 |"
+    )
+    record = table_service.parse_table(_table_block(md), DOC_ID, 0)
+    assert record["n_cols"] == 3
+    assert record["headers"] == [["指标", "Q1", "Q2"]]
+    assert record["rows"] == [["--", "--", "--"], ["A | B", "10", "20"]]
+
+
+@pytest.mark.parametrize("bad_page", [True, False, -1, "2"])
+def test_parse_table_rejects_bool_and_negative_page_idx(bad_page):
+    rec = table_service.parse_table(
+        {"type": "table", "content": HTML_TABLE, "page_idx": bad_page},
+        DOC_ID,
+        0,
+    )
+    assert rec["page_idx"] is None
+    empty_rec = table_service.parse_table(
+        {"type": "table", "content": "", "page_idx": bad_page},
+        DOC_ID,
+        1,
+    )
+    assert empty_rec["page_idx"] is None
