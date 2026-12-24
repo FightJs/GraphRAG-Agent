@@ -33,11 +33,17 @@ _SYSTEM_PROMPT = """你是专业的知识图谱抽取引擎。给定一段文档
 _RESERVED_NODE_TYPES = {"TABLE", "IMAGE"}
 
 
+def _safe_str(val) -> str:
+    return "" if val is None else str(val).strip()
+
+
 def sanitize_exclusive_types(nodes: list[dict]) -> list[dict]:
     """丢弃文本抽取伪造的 TABLE/IMAGE 节点（类型独占权）。"""
     kept: list[dict] = []
     for node in nodes or []:
-        ntype = str(node.get("type", "")).strip().upper()
+        if not isinstance(node, dict):
+            continue
+        ntype = _safe_str(node.get("type")).upper()
         if ntype in _RESERVED_NODE_TYPES:
             continue
         kept.append(node)
@@ -116,8 +122,8 @@ def _merge_chunk_results(chunk_results: list[dict]) -> dict:
     for result in chunk_results:
         local_to_global: dict[str, str] = {}
         for node in sanitize_exclusive_types(result["nodes"]):
-            label = str(node.get("label", "")).strip()
-            ntype = str(node.get("type", "OTHER")).strip().upper() or "OTHER"
+            label = _safe_str(node.get("label"))
+            ntype = _safe_str(node.get("type")).upper() or "OTHER"
             if not label:
                 continue
             # 类型独占权：丢弃文本抽取伪造的 TABLE/IMAGE
@@ -140,9 +146,11 @@ def _merge_chunk_results(chunk_results: list[dict]) -> dict:
                 local_to_global[str(local_id)] = node_id_map[key]
 
         for edge in result["edges"]:
-            src = local_to_global.get(str(edge.get("source", "")))
-            tgt = local_to_global.get(str(edge.get("target", "")))
-            relation = str(edge.get("relation", "")).strip()
+            src_raw = _safe_str(edge.get("source"))
+            tgt_raw = _safe_str(edge.get("target"))
+            src = local_to_global.get(src_raw) if src_raw else None
+            tgt = local_to_global.get(tgt_raw) if tgt_raw else None
+            relation = _safe_str(edge.get("relation"))
             if not src or not tgt or not relation or src == tgt:
                 continue
             edge_key = (src, tgt, relation)
