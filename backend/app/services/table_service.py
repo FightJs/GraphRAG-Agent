@@ -188,25 +188,48 @@ def _pad_rows(rows: list[list[str]], n_cols: int, warnings: list[str] | None = N
     return padded
 
 
+def _split_md_cells(line: str) -> list[str]:
+    core = line.strip()
+    if core.startswith("|"):
+        core = core[1:]
+    # 仅在末尾未转义的 | 时剥离尾边界，避免破坏末尾含 \| 的单元格
+    if core.endswith("|"):
+        backslashes = len(core) - 1 - len(core[:-1].rstrip("\\"))
+        if backslashes % 2 == 0:
+            core = core[:-1]
+    cells: list[str] = []
+    buf: list[str] = []
+    escaped = False
+    for ch in core:
+        if escaped:
+            if ch == "|":
+                buf.append("|")
+            else:
+                buf.append("\\" + ch)
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch == "|":
+            cells.append(_norm_cell("".join(buf)))
+            buf = []
+        else:
+            buf.append(ch)
+    if escaped:
+        buf.append("\\")
+    cells.append(_norm_cell("".join(buf)))
+    return cells
+
+
 def _md_to_grid(md: str) -> list[list[str]]:
     lines = [ln.rstrip() for ln in md.strip().splitlines() if ln.strip().startswith("|")]
     grid: list[list[str]] = []
     for ln in lines:
-        core = ln.strip()
-        if core.startswith("|"):
-            core = core[1:]
-        if core.endswith("|"):
-            core = core[:-1]
-        cells = [_norm_cell(c) for c in core.split("|")]
-        # 分隔行 | --- |
-        if cells and all(re.fullmatch(r":?-{2,}:?", c or "") for c in cells if c != "") and any(
-            re.fullmatch(r":?-{2,}:?", c or "") for c in cells
-        ):
-            continue
-        # 更稳妥：整行都是 --- 形态
-        stripped = [c for c in cells]
-        if stripped and all(re.fullmatch(r":?-{3,}:?", c) for c in stripped if c != "") and all(
-            c == "" or re.fullmatch(r":?-{3,}:?", c) for c in stripped
+        cells = _split_md_cells(ln)
+        # 标准 Markdown 分隔行至少需要 3 个连字符（---），避免误吞含 "--" 占位符的数据行
+        if (
+            cells
+            and any(re.fullmatch(r":?-{3,}:?", c or "") for c in cells)
+            and all(c == "" or re.fullmatch(r":?-{3,}:?", c) for c in cells)
         ):
             continue
         if any(c for c in cells):
@@ -237,10 +260,14 @@ def _grid_to_md(headers: list[list[str]], rows: list[list[str]], caption: str = 
     return "\n".join(lines) + "\n"
 
 
+def _valid_page_idx(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
 def _empty_record(doc_id: str, table_id: str, block: dict, source_format: str, html_source: str, md_source: str, reason: str | None) -> dict:
-    page_idx = block.get("page_idx")
-    if not isinstance(page_idx, int):
-        page_idx = None
+    page_idx = _valid_page_idx(block.get("page_idx"))
     bbox = block.get("bbox")
     if not isinstance(bbox, list):
         bbox = None
@@ -354,7 +381,7 @@ def parse_table(block: dict, doc_id: str, seq: int) -> dict:
     elif len(rows) == 0 and headers and all(not c for c in headers[0]):
         skipped_reason = "empty_cells"
 
-    page_idx = block.get("page_idx") if isinstance(block.get("page_idx"), int) else None
+    page_idx = _valid_page_idx(block.get("page_idx"))
     bbox = block.get("bbox") if isinstance(block.get("bbox"), list) else None
 
     record = {
