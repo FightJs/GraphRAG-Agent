@@ -134,46 +134,45 @@ def ensure_zip_assets(doc_id: str, content_list: list[dict], zip_bytes: bytes | 
     if not zip_bytes:
         return load_existing_assets(doc_id) if image_blocks else {}
 
+    assets: dict[str, ImageAsset] = {}
     try:
-        zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            names = zf.namelist()
+            seq = 0
+            for block in image_blocks:
+                img_path = block.get("img_path") or ""
+                image_id = make_image_id(doc_id, seq)
+                seq += 1
+                member = _lookup_zip_member(names, img_path)
+                if not member:
+                    continue
+                try:
+                    data = zf.read(member)
+                except KeyError:
+                    continue
+                try:
+                    img = _decode_image(data)
+                except Exception:
+                    continue
+                ext = _ext_from_name(member)
+                local_path = out_dir / f"{image_id}.{ext}"
+                if ext in ("jpg", "jpeg", "png", "webp", "bmp"):
+                    local_path.write_bytes(data)
+                else:
+                    # 统一规范化为 PNG 副本
+                    ext = "png"
+                    local_path = out_dir / f"{image_id}.png"
+                    img.save(local_path, format="PNG")
+                assets[image_id] = ImageAsset(
+                    image_id=image_id,
+                    local_path=local_path,
+                    origin_relpath=_normalize_relpath(member),
+                    width=img.size[0],
+                    height=img.size[1],
+                    ext=ext,
+                )
     except zipfile.BadZipFile as exc:
         raise ImageAssetError(f"无效的 zip 数据: {exc}") from exc
-
-    assets: dict[str, ImageAsset] = {}
-    names = zf.namelist()
-    seq = 0
-    for block in image_blocks:
-        img_path = block.get("img_path") or ""
-        image_id = make_image_id(doc_id, seq)
-        seq += 1
-        member = _lookup_zip_member(names, img_path)
-        if not member:
-            continue
-        try:
-            data = zf.read(member)
-        except KeyError:
-            continue
-        try:
-            img = _decode_image(data)
-        except Exception:
-            continue
-        ext = _ext_from_name(member)
-        local_path = out_dir / f"{image_id}.{ext}"
-        if ext in ("jpg", "jpeg", "png", "webp", "bmp"):
-            local_path.write_bytes(data)
-        else:
-            # 统一规范化为 PNG 副本
-            ext = "png"
-            local_path = out_dir / f"{image_id}.png"
-            img.save(local_path, format="PNG")
-        assets[image_id] = ImageAsset(
-            image_id=image_id,
-            local_path=local_path,
-            origin_relpath=_normalize_relpath(member),
-            width=img.size[0],
-            height=img.size[1],
-            ext=ext,
-        )
     return assets
 
 
@@ -191,13 +190,26 @@ def is_too_small(width: int, height: int) -> bool:
     )
 
 
+def _flatten_to_vlm_mode(img: Image.Image) -> Image.Image:
+    """将含透明通道的图片合成到白色背景后再转 RGB，避免透明底图变黑。"""
+    has_alpha = img.mode in ("RGBA", "LA", "PA") or (
+        img.mode == "P" and "transparency" in img.info
+    )
+    if has_alpha:
+        rgba = img.convert("RGBA")
+        bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        return Image.alpha_composite(bg, rgba).convert("RGB")
+    if img.mode not in ("RGB", "L"):
+        return img.convert("RGB")
+    return img
+
+
 def resize_for_vlm(image_bytes: bytes, max_side: int | None = None) -> bytes:
     """最长边缩放到 ≤ max_side，返回 PNG bytes。"""
     max_side = max_side or settings.VLM_MAX_IMAGE_SIDE
     img = Image.open(io.BytesIO(image_bytes))
     img.load()
-    if img.mode not in ("RGB", "L"):
-        img = img.convert("RGB")
+    img = _flatten_to_vlm_mode(img)
     w, h = img.size
     longest = max(w, h)
     if longest <= max_side:
