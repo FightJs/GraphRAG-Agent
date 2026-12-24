@@ -39,14 +39,20 @@ async def save_upload(db: AsyncSession, file: UploadFile, owner_id: str, kb_id: 
 
 async def list_docs(db: AsyncSession, owner_id: str, kb_id: str | None = None) -> list[Document]:
     q = select(Document).where(Document.owner_id == owner_id)
-    if kb_id:
-        q = q.where(Document.kb_id == kb_id)
+    if kb_id is not None:
+        cleaned_kb_id = kb_id.strip()
+        if not cleaned_kb_id:
+            return []
+        q = q.where(Document.kb_id == cleaned_kb_id)
     result = await db.execute(q.order_by(Document.created_at.desc()))
     return list(result.scalars().all())
 
 async def get_doc(db: AsyncSession, doc_id: str, owner_id: str) -> Document:
+    cleaned_doc_id = (doc_id or "").strip()
+    if not cleaned_doc_id:
+        raise ValueError("4041:文档不存在")
     result = await db.execute(
-        select(Document).where(Document.doc_id == doc_id, Document.owner_id == owner_id)
+        select(Document).where(Document.doc_id == cleaned_doc_id, Document.owner_id == owner_id)
     )
     doc = result.scalar_one_or_none()
     if not doc:
