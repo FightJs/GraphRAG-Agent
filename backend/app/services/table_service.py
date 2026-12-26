@@ -68,8 +68,14 @@ class _HtmlTableParser(HTMLParser):
         attr = {k: (v or "") for k, v in attrs}
         if tag == "table":
             self.in_table += 1
+            if self.in_table > 1 and self._cell is not None:
+                self._buf.append(" ")
             return
-        if not self.in_table:
+        if self._cell is not None and (
+            tag == "br" or (self.in_table > 1 and tag in ("tr", "th", "td"))
+        ):
+            self._buf.append(" ")
+        if self.in_table != 1:
             return
         if tag == "tr":
             self._row = []
@@ -88,9 +94,11 @@ class _HtmlTableParser(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "table":
+            if self.in_table > 1 and self._cell is not None:
+                self._buf.append(" ")
             self.in_table = max(0, self.in_table - 1)
             return
-        if not self.in_table:
+        if self.in_table != 1:
             return
         if tag in ("th", "td") and self._cell is not None:
             self._cell["text"] = _norm_cell("".join(self._buf))
@@ -214,6 +222,11 @@ def _md_to_grid(md: str) -> list[list[str]]:
     return grid
 
 
+def _markdown_row(cells: list[str]) -> str:
+    escaped = [cell.replace('\\', '\\\\').replace("|", '\\|') for cell in cells]
+    return "| " + " | ".join(escaped) + " |"
+
+
 def _grid_to_md(headers: list[list[str]], rows: list[list[str]], caption: str = "", footnote: str = "") -> str:
     lines: list[str] = []
     if caption:
@@ -224,7 +237,7 @@ def _grid_to_md(headers: list[list[str]], rows: list[list[str]], caption: str = 
     n_cols = max(len(r) for r in all_rows)
     for i, row in enumerate(all_rows):
         padded = list(row) + [""] * (n_cols - len(row))
-        lines.append("| " + " | ".join(padded) + " |")
+        lines.append(_markdown_row(padded))
         if i == len(headers) - 1 or (i == 0 and not headers and rows):
             # 表头分隔线：在 header 之后；无 header 时在第一行后
             if headers or i == 0:
@@ -499,11 +512,11 @@ def _sample_md_for_prompt(record: dict) -> str:
     if headers:
         for h in headers:
             padded = list(h) + [""] * (n_cols - len(h))
-            lines.append("| " + " | ".join(padded) + " |")
+            lines.append(_markdown_row(padded))
         lines.append("| " + " | ".join(["---"] * n_cols) + " |")
     for r in rows:
         padded = list(r) + [""] * (n_cols - len(r))
-        lines.append("| " + " | ".join(padded) + " |")
+        lines.append(_markdown_row(padded))
     md = "\n".join(lines)
     if sampled:
         md = "（以下为部分行）\n" + md

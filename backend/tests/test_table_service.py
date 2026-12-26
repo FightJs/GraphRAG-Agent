@@ -248,3 +248,26 @@ def test_normalize_chunks_defaults_media_refs():
     with_refs = [{"text": "x {{TABLE:tbl_x_0000}}", "page_idx": 1}]
     norm2 = parsing_service.normalize_chunks(with_refs)
     assert norm2[0]["media_refs"] == ["tbl_x_0000"]
+
+
+def test_html_table_keeps_nested_text_and_line_breaks_in_outer_cell():
+    html = (
+        "<table><tr><th>Label</th><th>Value</th></tr>"
+        "<tr><td>Before<br/>After<table><tr><th>Inner A</th>"
+        "<td>Inner B</td></tr></table>Tail</td><td>Next cell</td></tr>"
+        "<tr><td>Last row</td><td>Kept</td></tr></table>"
+    )
+    record = table_service.parse_table(_table_block(html), DOC_ID, 0)
+    assert record["headers"] == [["Label", "Value"]]
+    assert record["rows"] == [
+        ["Before After Inner A Inner B Tail", "Next cell"],
+        ["Last row", "Kept"],
+    ]
+
+
+def test_table_markdown_escapes_cell_pipes_in_export_and_prompt():
+    headers = [["Group | label", "Value"]]
+    rows = [[r"A\B|C", "42"]]
+    expected = r"| Group \| label | Value |" + "\n| --- | --- |\n" + r"| A\\B\|C | 42 |"
+    assert table_service._grid_to_md(headers, rows) == expected + "\n"
+    assert table_service._sample_md_for_prompt({"headers": headers, "rows": rows}) == expected
