@@ -390,3 +390,55 @@ def test_label_fallback_page_and_image_id():
     assert image_service.image_node_label(meta, 0) == "第3页图片#0"
     meta2 = {"image_id": "img_x", "caption_raw": "", "page_idx": None, "final_text": "t", "status": "ok"}
     assert image_service.image_node_label(meta2, 1) == "img_x"
+
+
+@pytest.mark.parametrize(
+    ("page", "limit", "expected"),
+    [
+        (False, 10, ""),
+        (True, 10, ""),
+        (-1, 10, ""),
+        ("0", 10, ""),
+        (0, 0, ""),
+        (0, -2, ""),
+        (0, 4, "vali"),
+        (0, 20, "valid\nnext"),
+    ],
+)
+def test_page_context_validates_page_indices_and_limit(page, limit, expected):
+    blocks = [
+        {"type": "text", "page_idx": False, "text": "boolean"},
+        {"type": "text", "page_idx": 0.0, "text": "float"},
+        {"type": "text", "page_idx": -1, "text": "negative"},
+        {"type": "text", "page_idx": 0, "text": "valid"},
+        {"type": "text", "page_idx": 0, "text": "next"},
+    ]
+    assert image_meta.page_context_from_blocks(blocks, page, limit) == expected
+
+
+def test_build_meta_copies_mapping_inputs_and_defaults_invalid_blocks():
+    fields = {
+        "image_id": "image-1",
+        "doc_id": DOC_ID,
+        "page_idx": 0,
+        "bbox": None,
+        "img_path": "image.png",
+        "origin_relpath": "image.png",
+        "caption_raw": "",
+        "caption_source": "empty",
+    }
+    ocr = {"text": "recognized"}
+    describe = {"status": "ok"}
+    route = {"decision": "ocr"}
+    meta = image_meta.build_meta(**fields, ocr=ocr, describe=describe, route=route)
+    assert meta["ocr"] == {"text": "recognized", "status": "skipped"}
+    assert meta["describe"] == {"status": "ok", "text": ""}
+    assert ocr == {"text": "recognized"}
+    assert describe == {"status": "ok"}
+    assert meta["route"] == route
+    assert meta["route"] is not route
+
+    invalid = image_meta.build_meta(**fields, ocr=[1], describe="invalid", route=1)
+    assert invalid["ocr"] == image_meta.empty_side()
+    assert invalid["describe"] == image_meta.empty_side()
+    assert invalid["route"] == image_meta.empty_route()

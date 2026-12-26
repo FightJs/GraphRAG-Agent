@@ -72,14 +72,14 @@ def build_meta(
     status: str = "ok",
     error: str | None = None,
 ) -> dict:
-    ocr_block = ocr or empty_side()
-    describe_block = describe or empty_side()
+    ocr_block = dict(ocr) if isinstance(ocr, dict) else empty_side()
+    describe_block = dict(describe) if isinstance(describe, dict) else empty_side()
     # 双侧 status 必须齐全
     ocr_block.setdefault("status", "skipped")
     ocr_block.setdefault("text", "")
     describe_block.setdefault("status", "skipped")
     describe_block.setdefault("text", "")
-    route_block = route or empty_route()
+    route_block = dict(route) if isinstance(route, dict) and route else empty_route()
     return {
         "schema_version": SCHEMA_VERSION,
         "image_id": image_id,
@@ -158,14 +158,17 @@ def _field_text(value: Any) -> str:
 
 def page_context_from_blocks(content_list: list[dict], page_idx: Any, max_chars: int = 300) -> str:
     """取同页 text block 前 max_chars 作为可选上下文。"""
-    if page_idx is None:
+    if isinstance(page_idx, bool) or not isinstance(page_idx, int) or page_idx < 0:
+        return ""
+    if max_chars <= 0:
         return ""
     parts: list[str] = []
     total = 0
     for block in content_list or []:
         if not isinstance(block, dict):
             continue
-        if block.get("page_idx") != page_idx:
+        block_page = block.get("page_idx")
+        if isinstance(block_page, bool) or not isinstance(block_page, int) or block_page != page_idx:
             continue
         if block.get("type") != "text":
             continue
