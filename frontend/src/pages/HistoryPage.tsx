@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { History, ThumbsUp, ThumbsDown, ChevronDown, ChevronUp, Search, Zap } from 'lucide-react'
+import { CircleAlert, History, ChevronDown, ChevronUp, Search, Zap } from 'lucide-react'
 import { qaApi } from '@/services/api'
 import type { QAHistory } from '@/types'
 import EmptyState from '@/components/ui/EmptyState'
@@ -35,14 +35,16 @@ function HistoryItem({ item }: { item: QAHistory }) {
 
 export default function HistoryPage() {
   const [search, setSearch] = useState('')
-  const { data: history = [], isLoading } = useQuery({
+  const { data, isPending, isError, isFetching, refetch } = useQuery({
     queryKey: ['qa-history'],
     queryFn: () => qaApi.history(),
   })
 
+  const history = data ?? []
+  const keyword = search.trim().toLowerCase()
   const filtered = history.filter(h =>
-    h.question.toLowerCase().includes(search.toLowerCase()) ||
-    h.answer.toLowerCase().includes(search.toLowerCase())
+    h.question.toLowerCase().includes(keyword) ||
+    h.answer.toLowerCase().includes(keyword)
   )
 
   return (
@@ -57,10 +59,22 @@ export default function HistoryPage() {
       </div>
 
       <div className="flex-1 overflow-auto px-8 pb-8">
-        {isLoading ? (
+        {isPending ? (
           <div className="space-y-3">{[...Array(5)].map((_, i) => <div key={i} className="h-20 rounded-xl skeleton" />)}</div>
+        ) : isError && data === undefined ? (
+          <div role="status">
+            <EmptyState icon={<CircleAlert size={28} />} title="问答历史加载失败"
+              description="请检查网络连接后重试。"
+              action={<button type="button" disabled={isFetching}
+                className="text-sm font-medium text-primary disabled:opacity-50"
+                onClick={() => void refetch()}>
+                {isFetching ? '正在重试…' : '重试'}
+              </button>} />
+          </div>
         ) : filtered.length === 0 ? (
-          <EmptyState icon={<History size={28} />} title="暂无问答历史" description="开始您的第一次智能问答" />
+          <EmptyState icon={<History size={28} />}
+            title={history.length ? '没有匹配的问答' : '暂无问答历史'}
+            description={history.length ? '试试其他关键词。' : '开始您的第一次智能问答'} />
         ) : (
           <div className="space-y-3">
             {filtered.map(item => <HistoryItem key={item.query_id} item={item} />)}
