@@ -7,6 +7,12 @@ import { useSSE } from '@/hooks/useSSE'
 import { useToast } from '@/hooks/useToast'
 import type { Document, QAMessage, QASource, RetrievalMode } from '@/types'
 import MarkdownText from '@/components/ui/MarkdownText'
+import {
+  MAX_KB_QA_DOCS,
+  isAllSelectableSelected,
+  toggleAllDocSelection,
+  toggleDocSelection,
+} from '@/pages/qa/kbDocSelection'
 import { clsx } from 'clsx'
 
 function SourceItem({ src, idx }: { src: QASource; idx: number }) {
@@ -132,23 +138,26 @@ export default function KBQAPage() {
   })
 
   const indexedDocs = docs.filter(d => d.status === 'indexed')
+  const indexedDocIds = indexedDocs.map(d => d.doc_id)
+  const allSelected = isAllSelectableSelected(selectedDocs, indexedDocIds)
   const feedbackMut = useMutation({ mutationFn: ({ qid, r }: { qid: string; r: 'up' | 'down' }) => qaApi.feedback(qid, { rating: r }) })
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages])
 
   const toggleDoc = (id: string) => {
     setSelectedDocs(prev => {
-      const next = new Set(prev)
-      if (next.has(id)) { next.delete(id) }
-      else if (next.size >= 10) { toast.warning('最多同时选 10 份文档参与检索'); return prev }
-      else { next.add(id) }
+      const { next, hitLimit } = toggleDocSelection(prev, id)
+      if (hitLimit) toast.warning(`最多同时选 ${MAX_KB_QA_DOCS} 份文档参与检索`)
       return next
     })
   }
 
   const toggleAll = () => {
-    if (selectedDocs.size === indexedDocs.length) setSelectedDocs(new Set())
-    else setSelectedDocs(new Set(indexedDocs.map(d => d.doc_id)))
+    const { next, truncated } = toggleAllDocSelection(selectedDocs, indexedDocIds)
+    setSelectedDocs(next)
+    if (truncated) {
+      toast.warning(`已全选前 ${MAX_KB_QA_DOCS} 份已索引文档（单次最多 ${MAX_KB_QA_DOCS} 份）`)
+    }
   }
 
   const send = useCallback(() => {
@@ -182,7 +191,9 @@ export default function KBQAPage() {
     if (stop) stopRef.current = stop
   }, [input, isStreaming, selectedDocs, kbId, mode, connect, toast])
 
-  const filteredDocs = indexedDocs.filter(d => d.original_name.toLowerCase().includes(docSearch.toLowerCase()))
+  const normalizedSearch = docSearch.trim().toLowerCase()
+  const visibleDocs = docs.filter(d => d.original_name.toLowerCase().includes(normalizedSearch))
+  const filteredIndexedDocs = indexedDocs.filter(d => d.original_name.toLowerCase().includes(normalizedSearch))
 
   return (
     <div className="h-full flex overflow-hidden">
@@ -196,8 +207,8 @@ export default function KBQAPage() {
               <p className="text-xs text-primary mt-0.5">已选 {selectedDocs.size} / {Math.min(indexedDocs.length, 10)} 份</p>
             </div>
             <div className="flex items-center gap-1 flex-shrink-0">
-              <button onClick={toggleAll} className="text-xs text-primary bg-primary/10 px-2 py-1 rounded-md font-semibold hover:bg-primary/20">
-                {selectedDocs.size === indexedDocs.length ? '取消' : '全选'}
+              <button onClick={toggleAll} disabled={indexedDocs.length === 0} className="text-xs text-primary bg-primary/10 px-2 py-1 rounded-md font-semibold hover:bg-primary/20 disabled:opacity-40">
+                {allSelected ? '取消' : '全选'}
               </button>
               <button onClick={() => setLeftOpen(false)} title="收起文档列表" className="p-1 rounded text-ts hover:text-tp hover:bg-bg">
                 <ChevronLeft size={14} />
@@ -210,7 +221,7 @@ export default function KBQAPage() {
           </div>
         </div>
         <div className="flex-1 overflow-y-auto divide-y divide-border">
-          {docs.filter(d => d.original_name.toLowerCase().includes(docSearch.toLowerCase())).map((doc: Document) => {
+          {visibleDocs.map((doc: Document) => {
             const isIndexed = doc.status === 'indexed'
             const isSelected = selectedDocs.has(doc.doc_id)
             return (
@@ -224,9 +235,11 @@ export default function KBQAPage() {
               </label>
             )
           })}
-          {filteredDocs.length === 0 && (
-            <p className="text-xs text-ts text-center py-6">暂无已索引文档</p>
-          )}
+          {visibleDocs.length === 0 ? (
+            <p className="text-xs text-ts text-center py-6">{normalizedSearch ? '没有匹配的文档' : '暂无已索引文档'}</p>
+          ) : filteredIndexedDocs.length === 0 ? (
+            <p className="text-xs text-ts text-center py-4">当前匹配结果中暂无已索引文档</p>
+          ) : null}
         </div>
         {/* right-edge drag handle */}
         <div
