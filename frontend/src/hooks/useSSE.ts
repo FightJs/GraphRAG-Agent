@@ -1,21 +1,26 @@
-import { useCallback, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useAuthStore } from '@/stores/authStore'
-
-interface SSEOptions {
-  onDelta: (content: string) => void
-  onDone: (meta: { query_id: string; tokens: { input: number; output: number }; finish_reason: string; sources?: unknown[] }) => void
-  onError: (msg: string) => void
-}
+import { createSSEParser, type SSECallbacks } from '@/hooks/sseParser'
 
 export function useSSE() {
-  const esRef = useRef<EventSource | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
 
-  const connect = useCallback((url: string, body: Record<string, unknown>, opts: SSEOptions) => {
-    esRef.current?.close()
+  const stop = useCallback(() => {
+    abortRef.current?.abort()
+    abortRef.current = null
+  }, [])
+
+  useEffect(() => () => {
+    abortRef.current?.abort()
+    abortRef.current = null
+  }, [])
+
+  const connect = useCallback((url: string, body: Record<string, unknown>, opts: SSECallbacks) => {
+    abortRef.current?.abort()
     const token = useAuthStore.getState().token
-
-    // Use fetch for POST + SSE
     const ctrl = new AbortController()
+    abortRef.current = ctrl
+
     fetch(url, {
       method: 'POST',
       headers: {
@@ -25,45 +30,47 @@ export function useSSE() {
       body: JSON.stringify(body),
       signal: ctrl.signal,
     }).then(async (res) => {
-      if (!res.ok) { opts.onError(`请求失败 (${res.status})`); return }
+      if (!res.ok) {
+        let msg = `请求失败 (${res.status})`
+        try {
+          const payload = await res.json()
+          const detail = payload?.detail
+          if (typeof detail === 'string' && detail) msg = detail
+          else if (typeof detail?.msg === 'string' && detail.msg) msg = detail.msg
+          else if (typeof payload?.msg === 'string' && payload.msg) msg = payload.msg
+        } catch { /* ignore non-json error body */ }
+        opts.onError(msg)
+        return
+      }
       const reader = res.body?.getReader()
-      if (!reader) return
+      if (!reader) {
+        opts.onError('流式响应不可用')
+        return
+      }
       const dec = new TextDecoder()
-      let buf = ''
-      let currentEvent = 'message'
+      const parser = createSSEParser(opts)
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
-        buf += dec.decode(value, { stream: true })
-        const lines = buf.split('\n')
-        buf = lines.pop() ?? ''
-        for (const line of lines) {
-          if (line.startsWith('event: ')) {
-            currentEvent = line.slice(7).trim()
-            continue
-          }
-          if (!line.startsWith('data: ')) continue
-          const raw = line.slice(6).trim()
-          if (!raw || raw === '[DONE]') continue
-          try {
-            const ev = JSON.parse(raw)
-            if (currentEvent === 'delta') opts.onDelta(ev.content ?? '')
-            else if (currentEvent === 'done') opts.onDone({
-              query_id: ev.query_id,
-              tokens: { input: ev.token_usage?.input_tokens ?? 0, output: ev.token_usage?.output_tokens ?? 0 },
-              finish_reason: ev.finish_reason,
-              sources: ev.sources,
-            })
-            else if (currentEvent === 'error') opts.onError(ev.msg ?? '未知错误')
-          } catch { /* skip malformed */ }
-        }
+        parser.feed(dec.decode(value, { stream: true }))
       }
-    }).catch((e) => { if (e.name !== 'AbortError') opts.onError(e.message) })
+      const tail = dec.decode()
+      if (tail) parser.feed(tail)
+      parser.flush()
+      if (!ctrl.signal.aborted && !parser.hasTerminated()) {
+        opts.onError('流式响应意外中断，请重试')
+      }
+    }).catch((e) => {
+      if (e?.name !== 'AbortError') opts.onError(e?.message || '网络请求失败')
+    }).finally(() => {
+      if (abortRef.current === ctrl) abortRef.current = null
+    })
 
-    return () => ctrl.abort()
+    return () => {
+      ctrl.abort()
+      if (abortRef.current === ctrl) abortRef.current = null
+    }
   }, [])
-
-  const stop = useCallback(() => esRef.current?.close(), [])
 
   return { connect, stop }
 }

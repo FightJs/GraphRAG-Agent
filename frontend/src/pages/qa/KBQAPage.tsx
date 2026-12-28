@@ -134,6 +134,20 @@ export default function KBQAPage() {
   const indexedDocs = docs.filter(d => d.status === 'indexed')
   const feedbackMut = useMutation({ mutationFn: ({ qid, r }: { qid: string; r: 'up' | 'down' }) => qaApi.feedback(qid, { rating: r }) })
 
+  const stopStream = useCallback(() => {
+    stopRef.current?.()
+    stopRef.current = null
+    setIsStreaming(false)
+    setMessages(prev => {
+      if (!prev.length) return prev
+      const next = [...prev]
+      next[next.length - 1] = { ...next[next.length - 1], streaming: false }
+      return next
+    })
+  }, [])
+
+  useEffect(() => () => { stopRef.current?.() }, [])
+
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages])
 
   const toggleDoc = (id: string) => {
@@ -305,7 +319,7 @@ export default function KBQAPage() {
             />
             <div className="flex items-center justify-end px-3 pb-2">
               {isStreaming ? (
-                <button onClick={() => { stopRef.current?.(); setIsStreaming(false) }} className="flex items-center gap-1.5 h-8 px-3.5 bg-slate-900 text-white rounded-lg text-xs font-semibold">
+                <button onClick={stopStream} className="flex items-center gap-1.5 h-8 px-3.5 bg-slate-900 text-white rounded-lg text-xs font-semibold">
                   <Square size={11} /> 停止
                 </button>
               ) : (
