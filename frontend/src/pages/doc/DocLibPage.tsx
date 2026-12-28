@@ -58,6 +58,7 @@ export default function DocLibPage() {
   const deleteMut = useMutation({
     mutationFn: docApi.delete,
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['docs', kbId] }); toast.success('文档已删除') },
+    onError: () => toast.error('删除文档失败，请重试'),
   })
 
   const batchIndexMut = useMutation({
@@ -74,18 +75,32 @@ export default function DocLibPage() {
   })
 
   const handleUpload = async (files: FileList | null) => {
-    if (!files || !kbId) return
+    if (!files || !kbId || files.length === 0) return
     setUploading(true)
+    let okCount = 0
+    let failCount = 0
     try {
       for (const file of Array.from(files)) {
-        await docApi.upload(kbId, file)
+        try {
+          await docApi.upload(kbId, file)
+          okCount += 1
+        } catch {
+          failCount += 1
+        }
       }
-      qc.invalidateQueries({ queryKey: ['docs', kbId] })
-      toast.success(`${files.length} 份文档上传成功`)
-    } catch {
-      toast.error('上传失败，请重试')
+      if (okCount > 0) {
+        qc.invalidateQueries({ queryKey: ['docs', kbId] })
+      }
+      if (okCount > 0 && failCount > 0) {
+        toast.warning(`${okCount} 份上传成功，${failCount} 份失败`)
+      } else if (okCount > 0) {
+        toast.success(`${okCount} 份文档上传成功`)
+      } else {
+        toast.error('上传失败，请重试')
+      }
     } finally {
       setUploading(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
     }
   }
 
