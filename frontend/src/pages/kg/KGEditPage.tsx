@@ -1,6 +1,6 @@
 import { useRef, useEffect, useState, useCallback } from 'react'
 import { useParams, useNavigate, useBeforeUnload } from 'react-router-dom'
-import { useQuery, useMutation } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import * as d3 from 'd3'
 import { Save, X, Undo2, Redo2, PlusCircle, GitMerge, Pencil, ChevronDown, Trash2 } from 'lucide-react'
 import { kgApi } from '@/services/api'
@@ -10,6 +10,7 @@ import { clsx } from 'clsx'
 import Modal from '@/components/ui/Modal'
 
 import { NODE_COLOR, NODE_LABEL as TYPE_LABEL, TYPES } from '@/components/kg/kgTheme'
+import { parseAttributesObject, resolveEdgeEndpointId } from '@/components/kg/kgEditUtils'
 
 const uid = (prefix: string) => `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 const cloneGraph = (g: KGGraph): KGGraph => JSON.parse(JSON.stringify(g))
@@ -25,6 +26,7 @@ interface Snapshot {
 export default function KGEditPage() {
   const { kbId, docId } = useParams<{ kbId: string; docId: string }>()
   const navigate = useNavigate()
+  const qc = useQueryClient()
   const toast = useToast()
   const svgRef = useRef<SVGSVGElement>(null)
   // D3 选中集：选中态变化时只改样式，不重建模拟，避免整图闪动
@@ -153,6 +155,7 @@ export default function KGEditPage() {
   const saveMut = useMutation({
     mutationFn: () => kgApi.save(docId!, ops),
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['kg', docId] })
       toast.success(`KG 已更新（修改了 ${changes} 处）`)
       setDirty(false)
       setOps([])
@@ -163,15 +166,17 @@ export default function KGEditPage() {
 
   const applyEdit = () => {
     if (!selected || !graph) return
-    let parsedAttrs: Record<string, unknown> = {}
-    try { parsedAttrs = JSON.parse(editAttrs) } catch { toast.error('属性 JSON 格式有误'); return }
+    const label = editLabel.trim()
+    if (!label) { toast.error('请填写节点标签'); return }
+    const parsedAttrs = parseAttributesObject(editAttrs)
+    if (!parsedAttrs) { toast.error('属性必须为有效的 JSON 对象'); return }
     pushHistory()
     setGraph({
       ...graph,
-      nodes: graph.nodes.map(n => n.id === selected.id ? { ...n, label: editLabel, type: editType, attributes: parsedAttrs } : n),
+      nodes: graph.nodes.map(n => n.id === selected.id ? { ...n, label, type: editType, attributes: parsedAttrs } : n),
     })
-    setSelected(prev => prev ? { ...prev, label: editLabel, type: editType, attributes: parsedAttrs } : prev)
-    setOps(prev => [...prev, { op: 'update_node', node_id: selected.id, patch: { label: editLabel, type: editType, attributes: parsedAttrs } }])
+    setSelected(prev => prev ? { ...prev, label, type: editType, attributes: parsedAttrs } : prev)
+    setOps(prev => [...prev, { op: 'update_node', node_id: selected.id, patch: { label, type: editType, attributes: parsedAttrs } }])
     setDirty(true)
     setChanges(c => c + 1)
     toast.success('节点已更新')
@@ -218,8 +223,8 @@ export default function KGEditPage() {
     if (!graph) return
     const label = newNodeLabel.trim()
     if (!label) { toast.error('请填写节点标签'); return }
-    let parsedAttrs: Record<string, unknown> = {}
-    try { parsedAttrs = JSON.parse(newNodeAttrs || '{}') } catch { toast.error('属性 JSON 格式有误'); return }
+    const parsedAttrs = parseAttributesObject(newNodeAttrs)
+    if (!parsedAttrs) { toast.error('属性必须为有效的 JSON 对象'); return }
 
     const node: KGNode = { id: uid('n'), label, type: newNodeType, attributes: parsedAttrs }
     pushHistory()
@@ -422,7 +427,8 @@ export default function KGEditPage() {
       .on('click', (event: MouseEvent, d: KGEdge) => {
         event.stopPropagation()
         setSelected(null)
-        setSelectedEdge(prev => prev?.id === d.id ? null : d)
+        const origEdge = graph.edges.find(e => e.id === d.id) ?? d
+        setSelectedEdge(prev => prev?.id === origEdge.id ? null : origEdge)
       })
     link.append('line').attr('class', 'edge-line')
       .attr('stroke', '#CBD5E1')
@@ -528,7 +534,10 @@ export default function KGEditPage() {
     })
   }, [selected?.id, selectedEdge?.id])
 
-  const nodeLabel = (id: string) => graph?.nodes.find(n => n.id === id)?.label ?? id
+  const nodeLabel = (endpoint: string | { id?: string }) => {
+    const id = resolveEdgeEndpointId(endpoint)
+    return graph?.nodes.find(n => n.id === id)?.label ?? id
+  }
 
   return (
     <div className="h-full flex flex-col">
