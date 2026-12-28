@@ -110,6 +110,8 @@ export default function SingleDocQAPage() {
 
   const feedbackMut = useMutation({ mutationFn: ({ qid, r }: { qid: string; r: 'up' | 'down' }) => qaApi.feedback(qid, { rating: r }) })
 
+  useEffect(() => () => { stopRef.current?.() }, [])
+
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages])
 
   const send = useCallback(() => {
@@ -163,7 +165,17 @@ export default function SingleDocQAPage() {
     if (stop) stopRef.current = stop
   }, [input, isStreaming, docId, mode, connect, toast])
 
-  const stopStream = () => { stopRef.current?.(); setIsStreaming(false); setMessages(prev => { const a = [...prev]; a[a.length-1] = { ...a[a.length-1], streaming: false }; return a }) }
+  const stopStream = () => {
+    stopRef.current?.()
+    stopRef.current = null
+    setIsStreaming(false)
+    setMessages(prev => {
+      if (!prev.length) return prev
+      const a = [...prev]
+      a[a.length - 1] = { ...a[a.length - 1], streaming: false }
+      return a
+    })
+  }
 
   return (
     <div className="h-full flex flex-col">
