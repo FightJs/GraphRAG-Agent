@@ -1,5 +1,11 @@
 import axios from 'axios'
 import { useAuthStore } from '@/stores/authStore'
+import {
+  createRefreshCoordinator,
+  shouldAttemptTokenRefresh,
+  shouldRedirectToLogin,
+  type RetryableConfig,
+} from '@/services/authInterceptor'
 import type {
   AuthResponse, User, KnowledgeBase, KBCreatePayload,
   Document, IndexTask, KGGraph, KGOperation, QAHistory, FeedbackPayload,
@@ -18,22 +24,30 @@ http.interceptors.request.use((cfg) => {
   return cfg
 })
 
+const refreshAccessToken = createRefreshCoordinator(async () => {
+  // refresh_token is in httponly cookie, sent automatically
+  const { data } = await axios.post<{ data: { access_token: string } }>(`${apiBaseUrl}/v2/auth/refresh`)
+  const token = data.data.access_token
+  useAuthStore.getState().setToken(token)
+  return token
+})
+
 http.interceptors.response.use(
   (res) => res,
   async (err) => {
-    const orig = err.config
-    if (err.response?.status === 401 && !orig._retry) {
+    const orig = err?.config as (RetryableConfig & { headers?: Record<string, string> }) | undefined
+    if (shouldAttemptTokenRefresh(err?.response?.status, orig) && orig) {
       orig._retry = true
       try {
-        // refresh_token is in httponly cookie, sent automatically
-        const { data } = await axios.post<{ data: { access_token: string } }>(`${apiBaseUrl}/v2/auth/refresh`)
-        const token = data.data.access_token
-        useAuthStore.getState().setToken(token)
+        const token = await refreshAccessToken()
+        orig.headers = orig.headers ?? {}
         orig.headers.Authorization = `Bearer ${token}`
         return http(orig)
       } catch {
         useAuthStore.getState().logout()
-        window.location.href = '/login'
+        if (shouldRedirectToLogin(window.location.pathname)) {
+          window.location.href = '/login'
+        }
       }
     }
     return Promise.reject(err)
