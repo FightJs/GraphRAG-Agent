@@ -28,17 +28,18 @@ export default function DocDetailPage() {
   const qc = useQueryClient()
   const toast = useToast()
 
-  const { data: docs = [], isLoading } = useQuery({
-    queryKey: ['docs', kbId],
+  const docsKey = ['docs', kbId] as const
+  const { data: docs, isLoading, isError, isFetching, refetch } = useQuery({
+    queryKey: docsKey,
     queryFn: () => docApi.list(kbId!),
     enabled: !!kbId,
   })
-  const doc: Document | undefined = docs.find(d => d.doc_id === docId)
+  const doc: Document | undefined = docs?.find(d => d.doc_id === docId)
 
   const indexMut = useMutation({
     mutationFn: (id: string) => docApi.startIndex(id),
     onSuccess: (task) => {
-      qc.invalidateQueries({ queryKey: ['docs', kbId] })
+      void qc.invalidateQueries({ queryKey: docsKey })
       navigate(`/kb/${kbId}/doc/${task.doc_id}/index/${task.task_id}`)
     },
     onError: () => toast.error('启动索引失败'),
@@ -46,7 +47,9 @@ export default function DocDetailPage() {
 
   const deleteMut = useMutation({
     mutationFn: docApi.delete,
-    onSuccess: () => {
+    onSuccess: (_, deletedId) => {
+      qc.setQueryData<Document[]>(docsKey, current => current?.filter(item => item.doc_id !== deletedId))
+      void qc.invalidateQueries({ queryKey: docsKey, exact: true })
       toast.success('文档已删除')
       navigate(`/kb/${kbId}`)
     },
@@ -54,6 +57,17 @@ export default function DocDetailPage() {
   })
 
   if (isLoading) return <div className="p-8 text-sm text-ts">加载中...</div>
+  if (isError && docs === undefined) {
+    return (
+      <div className="p-8" role="status">
+        <p className="text-sm text-ts mb-4">无法加载文档详情</p>
+        <button type="button" disabled={isFetching} onClick={() => void refetch()}
+          className="text-sm text-primary disabled:opacity-50">
+          {isFetching ? '正在重试…' : '重试'}
+        </button>
+      </div>
+    )
+  }
   if (!doc) {
     return (
       <div className="p-8">
