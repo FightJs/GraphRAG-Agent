@@ -4,6 +4,7 @@ import { ArrowLeft, FileText, Share2, MessageSquare, Play, Trash2, RefreshCw } f
 import { docApi } from '@/services/api'
 import StatusBadge from '@/components/ui/StatusBadge'
 import { useToast } from '@/hooks/useToast'
+import { canStartDocumentIndex } from './indexActions'
 import type { Document } from '@/types'
 
 function fmtSize(bytes: number) {
@@ -63,7 +64,7 @@ export default function DocDetailPage() {
     )
   }
 
-  const canIndex = doc.status === 'uploaded' || doc.status === 'failed'
+  const canIndex = canStartDocumentIndex(doc.status)
   const canEnter = doc.status === 'indexed'
 
   return (
@@ -83,8 +84,8 @@ export default function DocDetailPage() {
               disabled={indexMut.isPending}
               className="flex items-center gap-1.5 h-8 px-3.5 bg-primary text-white rounded-lg text-xs font-semibold hover:bg-primary-hover disabled:opacity-60"
             >
-              {doc.status === 'failed' ? <RefreshCw size={14} /> : <Play size={14} />}
-              {doc.status === 'failed' ? '重新索引' : '开始索引'}
+              {doc.status !== 'uploaded' ? <RefreshCw size={14} /> : <Play size={14} />}
+              {doc.status !== 'uploaded' ? '重新索引' : '开始索引'}
             </button>
           )}
           {canEnter && (

@@ -7,6 +7,7 @@ import type { Document, DocStatus } from '@/types'
 import StatusBadge from '@/components/ui/StatusBadge'
 import EmptyState from '@/components/ui/EmptyState'
 import { useToast } from '@/hooks/useToast'
+import { canStartDocumentIndex } from './indexActions'
 import { clsx } from 'clsx'
 const STATUS_FILTERS: { label: string; value: DocStatus | 'all' }[] = [
   { label: '全部', value: 'all' },
@@ -14,6 +15,7 @@ const STATUS_FILTERS: { label: string; value: DocStatus | 'all' }[] = [
   { label: '索引中', value: 'indexing' },
   { label: '待索引', value: 'uploaded' },
   { label: '失败', value: 'failed' },
+  { label: '已取消', value: 'cancelled' },
 ]
 
 const FMT_COLOR: Record<string, string> = {
@@ -139,7 +141,7 @@ export default function DocLibPage() {
           </button>
           <button
             onClick={() => {
-              const ids = docs.filter(d => d.status === 'uploaded' || d.status === 'failed').map(d => d.doc_id).slice(0, 10)
+              const ids = docs.filter(d => canStartDocumentIndex(d.status)).map(d => d.doc_id).slice(0, 10)
               if (!ids.length) { toast.warning('没有待索引的文档'); return }
               batchIndexMut.mutate(ids)
             }}
@@ -224,7 +226,7 @@ function DocRow({ doc, kbId, onIndex, onDelete, onKG, onQA, onDetail }: { doc: D
   const fmt = doc.file_format.toUpperCase()
   const color = FMT_COLOR[fmt] ?? '#94A3B8'
   const canAct = doc.status === 'indexed'
-  const canIndex = doc.status === 'uploaded' || doc.status === 'failed'
+  const canIndex = canStartDocumentIndex(doc.status)
 
   return (
     <tr className="border-b border-border hover:bg-bg/50 group">
@@ -243,8 +245,8 @@ function DocRow({ doc, kbId, onIndex, onDelete, onKG, onQA, onDetail }: { doc: D
       <td className="py-3 px-3">
         <div className="flex items-center gap-2">
           {canIndex && (
-            <button onClick={onIndex} className="text-primary hover:text-primary-hover" title={doc.status === 'failed' ? '重试索引' : '开始索引'}>
-              {doc.status === 'failed' ? <RefreshCw size={15} /> : <Play size={15} />}
+            <button onClick={onIndex} className="text-primary hover:text-primary-hover" title={doc.status !== 'uploaded' ? '重试索引' : '开始索引'}>
+              {doc.status !== 'uploaded' ? <RefreshCw size={15} /> : <Play size={15} />}
             </button>
           )}
           {canAct && (
