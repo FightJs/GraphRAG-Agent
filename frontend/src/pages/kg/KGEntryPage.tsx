@@ -1,6 +1,6 @@
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Share2, FileText } from 'lucide-react'
+import { CircleAlert, Loader, Share2, FileText } from 'lucide-react'
 import { docApi } from '@/services/api'
 import EmptyState from '@/components/ui/EmptyState'
 
@@ -13,13 +13,15 @@ export default function KGEntryPage() {
   const { kbId } = useParams<{ kbId: string }>()
   const navigate = useNavigate()
 
-  const { data: docs = [], isLoading } = useQuery({
+  const { data: docs, isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: ['docs', kbId],
     queryFn: () => docApi.list(kbId!),
     enabled: !!kbId,
+    refetchInterval: query => query.state.data?.some(doc => doc.status === 'indexing') ? 3000 : false,
   })
 
-  const indexedDocs = docs.filter((d) => d.status === 'indexed')
+  const indexedDocs = docs?.filter(doc => doc.status === 'indexed') ?? []
+  const isIndexing = docs?.some(doc => doc.status === 'indexing') ?? false
 
   return (
     <div className="h-full flex flex-col">
@@ -32,6 +34,19 @@ export default function KGEntryPage() {
         {isLoading ? (
           <div className="grid grid-cols-3 gap-3">
             {[...Array(6)].map((_, i) => <div key={i} className="h-24 rounded-xl skeleton" />)}
+          </div>
+        ) : isError && docs === undefined ? (
+          <div role="status">
+            <EmptyState icon={<CircleAlert size={28} />} title="无法加载图谱文档"
+              action={<button type="button" disabled={isFetching} onClick={() => void refetch()}
+                className="text-sm font-medium text-primary disabled:opacity-50">
+                {isFetching ? '正在重试…' : '重试'}
+              </button>} />
+          </div>
+        ) : indexedDocs.length === 0 && isIndexing ? (
+          <div role="status">
+            <EmptyState icon={<Loader size={28} />} title="有文档正在索引"
+              description="索引完成后，此处会显示可查看的知识图谱。" />
           </div>
         ) : indexedDocs.length === 0 ? (
           <EmptyState
