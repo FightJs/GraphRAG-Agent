@@ -41,7 +41,12 @@ function KBIconPicker({ value, color, onChange }: { value: string; color: string
   )
 }
 
-function KBCard({ kb, onDelete, onEdit }: { kb: KnowledgeBase; onDelete: (id: string) => void; onEdit: (kb: KnowledgeBase) => void }) {
+function KBCard({ kb, onDelete, deletePending, onEdit }: {
+  kb: KnowledgeBase
+  onDelete: (kb: KnowledgeBase) => void
+  deletePending: boolean
+  onEdit: (kb: KnowledgeBase) => void
+}) {
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
 
@@ -62,8 +67,10 @@ function KBCard({ kb, onDelete, onEdit }: { kb: KnowledgeBase; onDelete: (id: st
                 <Pencil size={13} className="text-ts" /> 编辑
               </button>
               <button
-                onClick={() => { onDelete(kb.kb_id); setMenuOpen(false) }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-danger hover:bg-red-50"
+                type="button"
+                disabled={deletePending}
+                onClick={() => { onDelete(kb); setMenuOpen(false) }}
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-danger hover:bg-red-50 disabled:opacity-50"
               >
                 <Trash2 size={13} /> 删除
               </button>
@@ -179,7 +186,15 @@ export default function KBListPage() {
   const deleteMut = useMutation({
     mutationFn: kbApi.delete,
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['kbs'] }); toast.success('知识库已删除') },
+    onError: () => toast.error('无法确认知识库已删除，请刷新列表查看状态。'),
   })
+
+  const confirmDelete = (kb: KnowledgeBase) => {
+    if (deleteMut.isPending) return
+    if (window.confirm(`确认删除知识库「${kb.name}」？此操作无法撤销。`)) {
+      deleteMut.mutate(kb.kb_id)
+    }
+  }
 
   const openCreate = () => {
     setForm(emptyForm)
@@ -268,7 +283,8 @@ export default function KBListPage() {
               <KBCard
                 key={kb.kb_id}
                 kb={kb}
-                onDelete={(id) => deleteMut.mutate(id)}
+                onDelete={confirmDelete}
+                deletePending={deleteMut.isPending}
                 onEdit={openEdit}
               />
             ))}
