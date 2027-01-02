@@ -22,8 +22,8 @@ export function buildGraphIndex(graph: KGGraph): GraphIndex {
   const nodes = new Map(graph.nodes.map(n => [n.id, n]))
   const neighbors = new Map(graph.nodes.map(n => [n.id, new Set<string>()]))
   const relations = new Map<string, Set<string>>()
-  for (const e of graph.edges) {
-    if (!nodes.has(e.source) || !nodes.has(e.target)) continue
+  const validEdges = graph.edges.filter(edge => nodes.has(edge.source) && nodes.has(edge.target))
+  for (const e of validEdges) {
     neighbors.get(e.source)!.add(e.target)
     neighbors.get(e.target)!.add(e.source)
     for (const id of [e.source, e.target]) {
@@ -33,7 +33,7 @@ export function buildGraphIndex(graph: KGGraph): GraphIndex {
   }
   const degree = new Map([...neighbors].map(([id, items]) => [id, items.size]))
   const candidates = new Map<string, { source: string; relation: string; nodes: Map<string, KGNode>; edges: KGEdge[] }>()
-  for (const edge of graph.edges) {
+  for (const edge of validEdges) {
     const target = nodes.get(edge.target)
     if (!target || target.type !== 'OTHER' || degree.get(target.id) !== 1 || edge.source === edge.target) continue
     const relation = edge.relation === '购买了' ? '购买' : edge.relation
